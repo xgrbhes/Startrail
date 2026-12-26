@@ -1,0 +1,248 @@
+'use strict';
+// Integration tests open a separate temporary Electron profile. Only native file selection is
+// stubbed, so no operating-system picker can touch a personal file in unattended runs.
+const path=require('node:path');
+const fs=require('node:fs');
+const assert=require('node:assert/strict');
+const {out,launch}=require('./window.cjs');
+const {oldState:legacySample}=require('./legacy.cjs');
+const {pack,readPackage}=require('../src/core/vault.cjs');
+const dir=fs.mkdtempSync(path.join(out,'ui-'));
+const profile=path.join(dir,'用户数据');
+const backup=path.join(dir,'导出 学习树.startrail');
+let context;
+const status=msg=>console.log('✓ '+msg);
+async function close(){
+  if(context){const s=context; context=undefined; await s.session.close()}
+}
+async function exercise(){
+  const legacy=path.join(profile,'vault','snapshots');
+  const fixture=path.join(legacy,'auto-0000000000000001.startrail');
+  fs.mkdirSync(legacy,{recursive:true});
+  const oldBytes=pack({rev:1,at:Date.now(),label:'旧版',state:legacySample(Date.now())});
+  fs.writeFileSync(fixture,oldBytes);
+  context=await launch(profile);
+  const {session,page,errors,resize,shot}=context;
+  const css=s=>page.locator(s);
+  const click=s=>css(s).click();
+  const act=id=>click('#dialog [data-action="'+id+'"]');
+  const waitFor=async selector=>page.waitForSelector(selector,{state:'visible'});
+  const submit=()=>click('#dialog .dialog-submit');
+  const noPanel=()=>page.waitForSelector('#dialog',{state:'hidden'});
+  const apply=async()=>{await submit();await noPanel()};
+  const text=async s=>(await css(s).textContent()).trim();
+  const choose=async (name,v)=>click('#dialog input[name="'+name+'"][value="'+v+'"]+span');
+  const key=k=>page.keyboard.press(k);
+  const data=()=>page.evaluate(async()=>(await window.study.load()).value.state);
+  const node=id=>'[data-node="'+id+'"]';
+  const reward=id=>'[data-reward="'+id+'"]';
+  const waitChange=async rev=>page.waitForFunction(async rev=>(await window.study.load()).value.state.rev>rev,rev);
+  const box=selector=>css(selector).boundingBox();
+  const point=async s=>{const b=await box(s);return {x:b.x+b.width/2,y:b.y+b.height/2}};
+  async function drag(start,dx,dy){
+    await page.mouse.move(start.x,start.y);
+    await page.mouse.down();await page.mouse.move(start.x+dx,start.y+dy,{steps:12});
+    await page.mouse.up();
+  }
+  const picker=async title=>css('#dialog .choice').filter({hasText:title}).locator('input').check();
+  console.log('Testing',process.env.STARTRAIL_TEST_EXE||'source',dir);
+  const paths=await session.evaluate(({app})=>({profile:app.getPath('userData'),version:app.getVersion()}));
+  assert.equal(path.resolve(paths.profile),profile);
+  const pristine=await data();
+  for(const key of ['trees','nodes','links','rewards'])assert.deepEqual(pristine[key],[]);
+  for(const selector of ['#side','.canvas-top','.canvas-bottom','#demo'])assert.equal(await css(selector).isVisible(),false);
+  await click('#backups');await waitFor('[data-action=legacy]');await act('legacy');await waitFor('#dialog .dialog-submit');await apply();
+  assert.deepEqual(fs.readFileSync(fixture),oldBytes);
+  const init=await data();
+  assert.equal(init.nodes.length,7);assert.equal(init.completed,2);assert.equal(init.rewards.length,2);
+  assert.equal(await page.evaluate(()=>typeof window.require),'undefined');
+  await resize(1320,820);await page.mouse.move(1,1);await shot('start');
+  await click(reward('master'));await waitFor('#dialog[open] .missing');
+  assert.match(await text('#dialog .missing'),/单元挑战/);await shot('locked-badge');
+  await click('#dialog [data-jump=final]');await noPanel();
+  assert.equal(await text('#selection h3'),'单元挑战');
+  await click(reward('treat'));assert.match(await text('#dialog .missing'),/还差 1/);
+  await act('cancel');
+  await click(node('start'));await click('#selection [data-action=undo]');
+  assert.match(await text('#dialog'),/下游章节.*核心词汇/);await act('cancel');
+  await click(node('read'));await click('#selection [data-action=done]');
+  await waitFor('[data-node=read].done');
+  assert.equal((await data()).completed,3);
+  await page.waitForTimeout(385);await page.screenshot({path:path.join(out,'energy.png')});
+  assert.ok(await page.evaluate(()=>{
+    const c=document.getElementById('effects'),ctx=c.getContext('2d');
+    return ctx.getImageData(0,0,c.width,c.height).data.some((n,i)=>i%4===3&&n>0);
+  }));
+  await waitFor('[data-reward=treat].ready');await click(reward('treat'));await apply();
+  await waitFor('[data-reward=treat].claimed');await click(reward('treat'));
+  await css('[name=receipt]').fill('草莓冰淇淋，周末去吃');await act('save-note');await noPanel();
+  await click(reward('treat'));assert.equal(await css('[name=receipt]').inputValue(),'草莓冰淇淋，周末去吃');
+  await css('[name=receipt]').fill('周六已吃掉 · 草莓味');await apply();
+  await waitFor('[data-reward=treat].redeemed');
+  await click('#selection [data-action=undo]');assert.match(await text('#dialog'),/一份冰淇淋.*已领取/);await act('cancel');
+  const claimed=(await data()).rewards[0];assert.ok(claimed.redeemedAt>=claimed.claimedAt&&claimed.claimedAt>0);
+  await click('[data-theme-id=pixels]');await waitFor('html[data-theme=pixels]');
+  assert.deepEqual((await data()).rewards[0],claimed);
+  await page.mouse.move(2,2);
+  await page.evaluate(()=>{document.getElementById('achievement').hidden=true});
+  await shot('pixel-progress');
+  await css(node('grammar')).dblclick();await waitFor('[data-node=grammar].done');
+  assert.equal((await data()).completed,4);
+  await page.waitForTimeout(440);await page.screenshot({path:path.join(out,'banner.png')});
+  await click('#selection [data-action=undo]');await apply();await waitFor('[data-node=grammar].ready');
+  assert.equal((await data()).completed,3);
+  status('lock feedback, node selection, visual burst, double click, rewards, redemption and rollback guards');
+  await click('#sound');await click('#toggle-mute');await waitFor('#toggle-mute[aria-pressed=true]');
+  await css('#volume').focus();await key('Home');await key('ArrowRight');
+  await page.waitForFunction(async()=>{const p=(await window.study.load()).value.state.prefs;return p.volume===1&&!p.muted});
+  await click('#toggle-mute');await waitFor('#toggle-mute[aria-pressed=true]');
+  await click('#reduce');await waitFor('html.reduced');await key('Escape');
+  const exportPath=backup;
+  await session.evaluate(({dialog},file)=>{
+    dialog.showSaveDialog=async()=>({canceled:false,filePath:file});
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});
+  },exportPath);
+  await click('#backups');await waitFor('.history-row');await shot('history');
+  await act('export');await waitFor('#dialog .success');
+  assert.equal(readPackage(backup).state.rewards[0].receipt,'周六已吃掉 · 草莓味');
+  await act('cancel');await click('#demo');await apply();await waitFor('.empty-tree');
+  const cleared=await data();
+  assert.equal(cleared.nodes.length,0);assert.equal(cleared.rewards.length,0);assert.equal(cleared.prefs.theme,'pixels');
+  await shot('empty');
+  await click('#backups');await waitFor('[data-snapshot^=safe]');await css('[data-snapshot^=safe]').first().click();
+  assert.match(await text('#dialog'),/7 章/);await act('cancel');
+  await act('import');await waitFor('#dialog .dialog-submit');await apply();
+  assert.deepEqual((await data()).rewards[0],claimed);
+  assert.equal((await data()).prefs.theme,'pixels');
+  await click('#backups');await waitFor('[data-snapshot^=safe]');await css('[data-snapshot^=safe]').first().click();await apply();
+  assert.equal((await data()).nodes.length,0);
+  status('theme and audio persistence, demo clear, backup file roundtrip and restoration to pre-import version');
+  await click('[data-theme-id=cosmos]');await waitFor('html[data-theme=cosmos]');
+  await resize(890,570);
+  await click('#empty-add');await waitFor('#dialog input[name=title]');await shot('new-small');await choose('layout','empty');await css('#dialog [name=title]').fill('练习册');await apply();
+  const starter=(await data()).nodes[0];
+  assert.equal(starter.slot,1);assert.equal(starter.title,'练习册');
+  await css(node(starter.id)).click({button:'right'});await act('delete');await apply();
+  assert.equal((await data()).nodes.length,0);
+  await click('#add-node');
+  async function saveNode(title,parents=[],note=''){
+    await css('#dialog [name=title]').fill(title);
+    await css('#dialog [name=note]').fill(note);
+    for(const p of parents)await picker(p);
+    await apply();
+    return (await data()).nodes.find(n=>n.title===title).id;
+  }
+  const a=await saveNode('词汇训练',[],'复习单词');
+  await click('#add-node');const b=await saveNode('语法训练');
+  await key('Control+n');const c=await saveNode('随堂测验',['词汇训练']);
+  assert.equal((await data()).nodes[2].status,'locked');
+  await resize(1280,815);await click('#fit');
+  await click('#connect');await click(node(b));await click(node(c));
+  await waitFor('#connect[aria-pressed=false]');
+  assert.deepEqual((await data()).nodes[2].parents,[a,b]);
+  await click('#connect');await click('#manual-edge');await waitFor('#existing-link');
+  assert.equal(await css('#existing-link option').count(),3);
+  await css('#existing-link').selectOption('1');
+  assert.equal(await css('#dialog [name=from]').inputValue(),b);
+  assert.equal(await css('#dialog [name=to]').inputValue(),c);
+  await act('cancel');await key('Escape');
+  await click('#connect');await click(node(c));await click(node(a));await waitFor('#notices .notice');
+  assert.match(await text('#notices'),/循环/);await key('Escape');
+  await click('#arrange');await act('to-layers');await noPanel();
+  const edge='[data-from="'+b+'"][data-to="'+c+'"] .hit';
+  const edgeCenter=await page.locator(edge).evaluate(path=>{
+    const pt=path.getPointAtLength(path.getTotalLength()*.52).matrixTransform(path.getScreenCTM());
+    return {x:pt.x,y:pt.y};
+  });
+  await page.mouse.click(edgeCenter.x,edgeCenter.y);await waitFor('#dialog select[name=from]');
+  await css('#dialog [name=from]').selectOption(a);await css('#dialog [name=to]').selectOption(b);await apply();
+  assert.deepEqual((await data()).nodes[1].parents,[a]);
+  await click('#connect');await click('#manual-edge');await css('[name=from]').selectOption(b);
+  await css('[name=to]').selectOption(c);await apply();await click('#arrange');await act('to-layers');await noPanel();
+  const bypass='[data-from="'+a+'"][data-to="'+c+'"] .line';
+  const bypassPos=await page.locator(bypass).evaluate(path=>{
+    const pt=path.getPointAtLength(path.getTotalLength()*.5).matrixTransform(path.getScreenCTM());return {x:pt.x,y:pt.y}
+  });
+  await page.mouse.click(bypassPos.x,bypassPos.y);
+  await waitFor('#dialog [data-action=remove-edge]');
+  assert.equal(await css('#dialog [name=from]').inputValue(),a);
+  assert.equal(await css('#dialog [name=to]').inputValue(),c);
+  await act('cancel');
+  const firstEdge='[data-from="'+a+'"][data-to="'+b+'"] .line';
+  const pos=await page.locator(firstEdge).evaluate(path=>{
+    const pt=path.getPointAtLength(path.getTotalLength()*.5).matrixTransform(path.getScreenCTM());return {x:pt.x,y:pt.y}
+  });
+  await page.mouse.click(pos.x,pos.y);await waitFor('#dialog [data-action=remove-edge]');
+  assert.equal(await css('#dialog [name=from]').inputValue(),a);
+  assert.equal(await css('#dialog [name=to]').inputValue(),b);
+  await act('remove-edge');await act('cancel');await act('remove-edge');await apply();
+  assert.deepEqual((await data()).nodes[1].parents,[]);
+  await click('#arrange');await act('to-layers');await noPanel();
+  await css(node(a)).click({button:'right'});await waitFor('#dialog [name=title]');
+  await choose('icon','atom');await css('[name=title]').fill('新词汇 <试用> & "句子"');
+  await shot('node-editor');await apply();
+  assert.equal(await text(node(a)+' .chapter-name'),'新词汇 <试用> & "句子"');
+  assert.equal((await data()).nodes[0].icon,'atom');
+  const oldState=await data(),old=oldState.nodes[0];
+  await drag(await point(node(a)),-38,28);await waitChange(oldState.rev);
+  const after=(await data()).nodes[0];assert.notEqual(after.x,old.x);assert.notEqual(after.y,old.y);
+  const center1=await point(node(a));const board=await box('#board');
+  await drag({x:board.x+40,y:board.y+152},33,24);
+  const center2=await point(node(a));assert.ok(Math.abs(center2.x-center1.x-33)<2);
+  const prev=await text('#zoom');await page.mouse.wheel(0,-120);await page.waitForTimeout(140);
+  assert.notEqual(await text('#zoom'),prev);await click('#fit');
+  await key('Control+f');await css('#dialog [type=search]').fill('试用');await key('Enter');await noPanel();
+  assert.equal(await text('#selection h3'),after.title);
+  await key('Control+Enter');await waitFor(node(a)+'.done');
+  assert.equal((await data()).nodes[2].status,'locked');
+  status('node forms, two ways to connect, cycle rejection, edge edit/delete, cancel, pan, drag, zoom, layout, search and keyboard');
+  await click('#add-reward');
+  await css('#dialog [name=title]').fill('点亮两章');await choose('kind','badge');await choose('icon','medal');
+  await choose('rule','count');await css('[name=count]').fill('3');await shot('reward-count');await apply();
+  const rid=(await data()).rewards[0].id;
+  await click(reward(rid));assert.match(await text('#dialog .missing'),/还差 2/);await act('edit-reward');
+  await choose('rule','nodes');await picker('试用');await picker('语法训练');await shot('reward-nodes');await apply();
+  await click(reward(rid));assert.equal(await text('#dialog .missing'),'还需完成「语法训练」');
+  await click('#dialog [data-jump="'+b+'"]');await click('[data-action=done]');await waitFor(node(c)+'.ready');
+  await click(reward(rid));await apply();await click(reward(rid));
+  assert.match(await text('#dialog'),/已领取/);assert.equal(await css('[name=receipt]').count(),0);
+  await act('edit-reward');await act('copy');await css('[name=title]').fill('副本');
+  await choose('rule','count');await apply();
+  const copy=(await data()).rewards[1].id;
+  await click(reward(copy));await act('edit-reward');await act('delete');await apply();
+  assert.equal((await data()).rewards.length,1);
+  await css(node(c)).click({button:'right'});await act('delete');await apply();
+  assert.equal((await data()).nodes.length,2);
+  await click('[data-theme-id=pixels]');await waitFor('html[data-theme=pixels]');
+  await click('#add-reward');await shot('pixel-editor');await act('cancel');
+  await resize(890,570);await click('#add-reward');await shot('pixel-editor-small');await act('cancel');
+  const expected=await data();
+  assert.deepEqual(errors,[]);
+  await close();
+  context=await launch(profile);
+  const restored=await context.page.evaluate(async()=>(await window.study.load()).value.state);
+  assert.deepEqual(restored,expected);
+  assert.deepEqual(context.errors,[]);
+  status('reward rule switching, badge claim, duplicate and delete, persisted state after a real restart');
+  await close();
+  const file=path.join(profile,'vault-v2','study.sqlite');
+  fs.writeFileSync(file,'failure injection, temporary profile only');
+  context=await launch(profile);
+  assert.match(await context.page.locator('#dialog-title').textContent(),/自动找回/);
+  const recovered=await context.page.evaluate(async()=>(await window.study.load()).value.state);
+  assert.deepEqual(recovered.nodes,expected.nodes);assert.deepEqual(recovered.rewards,expected.rewards);
+  assert.deepEqual(recovered.prefs,expected.prefs);
+  await context.shot('recovered');
+  assert.deepEqual(context.errors,[]);
+  status('startup self-recovery after intentionally damaging only the test database');
+}
+exercise().then(()=>console.log('DESKTOP TEST PASS')).catch(async e=>{
+  console.error(e);
+  if(context){
+    try{
+      console.error((await context.page.locator('body').innerText()).slice(-1550));
+      await context.shot('failure');
+    }catch{}
+  }
+  process.exitCode=1;
+}).finally(close);

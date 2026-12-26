@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cosmos">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>星阶学习树</title>
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="tree.css">
+  <link rel="stylesheet" href="panels.css">
+  <link rel="stylesheet" href="pixel.css">
+  <link rel="stylesheet" href="forest.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand"><span id="logo"></span><strong>星阶</strong></div>
+    <nav class="themes" aria-label="切换主题">
+      <button data-theme-id="cosmos"><i data-icon="cosmos"></i>卡巴拉生命树</button>
+      <button data-theme-id="pixels"><i data-icon="pixels"></i>我的世界成就树</button>
+    </nav>
+    <div class="global-actions">
+      <button class="icon-btn" id="quick-reward" aria-label="新建奖励" title="新建奖励"><i data-icon="gift"></i></button>
+      <button class="icon-btn" id="sound" aria-label="音量和动效" title="音量和动效"></button>
+      <button id="backups" class="subtle" title="导入、导出与恢复快照"><i data-icon="backup"></i>备份</button>
+      <i class="divider"></i>
+      <div class="win-controls">
+        <button data-window="min" aria-label="最小化" title="最小化"><i data-icon="minimize"></i></button>
+        <button data-window="max" aria-label="最大化或还原" title="最大化或还原"><i data-icon="maximize"></i></button>
+        <button data-window="close" aria-label="关闭窗口" title="关闭"><i data-icon="close"></i></button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section id="board" aria-label="任务树画布">
+      <div class="scenery"></div>
+      <div class="world">
+        <svg class="wires" width="1" height="1" aria-label="章节连线"></svg>
+        <div class="chapters"></div>
+        <div class="handles"></div>
+      </div>
+      <div class="canvas-top">
+        <div class="board-heading canvas-ui">
+          <button id="forest-list" class="tool" title="管理与定位生命之树"><i data-icon="layers"></i>全部树<span id="tree-count"></span><i data-icon="down" data-size="13"></i></button>
+          <button id="new-tree" class="tool" title="新建生命之树  Ctrl+Shift+N"><i data-icon="add"></i>新建树</button>
+          <button id="demo" class="tiny-tag" title="查看或清空示例">示例<i data-icon="down" data-size="12"></i></button>
+        </div>
+        <div class="board-tools canvas-ui">
+          <button id="find" class="tool" title="搜索与章节列表  Ctrl+F" aria-label="搜索与章节列表"><i data-icon="zoom"></i></button>
+          <button id="connect" class="tool" title="点选两个章节连线  L"><i data-icon="connect"></i>连线</button>
+          <button id="add-node" class="primary" title="新建章节  Ctrl+N"><i data-icon="add"></i>新建章节</button>
+        </div>
+      </div>
+      <div id="link-hint" class="canvas-ui" hidden></div>
+      <div class="empty-tree canvas-ui" hidden>
+        <button id="empty-add" class="primary"><i data-icon="add" data-size="19"></i>新建生命之树</button>
+      </div>
+      <div class="canvas-bottom">
+        <div class="canvas-ui left-tools">
+          <div class="zoom-tools">
+            <button id="out" aria-label="缩小" title="缩小"><i data-icon="minus"></i></button>
+            <button id="zoom" aria-label="重置为百分之百" title="恢复 100%">100%</button>
+            <button id="in" aria-label="放大" title="放大"><i data-icon="add"></i></button>
+            <i class="divider"></i>
+            <button id="fit" aria-label="适应画布" title="适应画布  F"><i data-icon="fit"></i></button>
+            <button id="arrange" aria-label="自动整理布局" title="自动整理布局"><i data-icon="redraw"></i></button>
+          </div>
+          <button id="help" class="tool" aria-label="操作帮助" title="操作帮助与快捷键  ?"><i data-icon="help"></i></button>
+        </div>
+        <div class="legend canvas-ui">
+          <span><i class="dot done"></i>已完成</span>
+          <span><i class="dot ready"></i>可完成</span>
+          <span><i class="dot locked"></i>未解锁</span>
+        </div>
+      </div>
+    </section>
+    <aside id="side">
+      <section id="progress"></section>
+      <section id="selection"></section>
+      <section id="cabinet">
+        <div class="section-line"><h2>我的奖励<span id="reward-count"></span></h2>
+          <button id="add-reward" class="text-btn"><i data-icon="add" data-size="16"></i>新建奖励</button></div>
+        <div id="rewards"></div>
+      </section>
+      <button id="save" title="查看备份和恢复选项"></button>
+    </aside>
+  </main>
+  <section id="audio-pop" class="popover" hidden>
+    <div class="section-line"><h2>声音与动效</h2><button class="icon-btn" data-hide="audio" aria-label="关闭声音设置"><i data-icon="close"></i></button></div>
+    <div class="volume-row"><button id="toggle-mute" class="icon-btn" title="切换静音"></button><input type="range" id="volume" aria-label="音量" min="0" max="100" step="1"><output id="level"></output></div>
+    <label class="line-check"><input id="reduce" type="checkbox">减少动画和粒子效果</label>
+  </section>
+  <div id="notices" aria-live="polite"></div>
+  <div id="achievement" aria-live="polite" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <canvas id="effects" aria-hidden="true"></canvas>
+  <div id="loading">正在打开本地学习树…</div>
+</body>
+</html>

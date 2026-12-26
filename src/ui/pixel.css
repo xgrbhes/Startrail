@@ -1,0 +1,112 @@
+/* Pixel badges on a completely white canvas. */
+
+html[data-theme=pixels] {
+  --bg:#121921;--header:#212b34;--panel:#242d38;--surface:#303c49;--hover:#3c4c5a;--input:#18202a;
+  --ink:#f6f7ef;--dim:#bcc8d0;--quiet:#9aafbc;--border:#424d58;--stroke:#586571;
+  --gold:#ffe18c;--gold-hi:#ffedae;--on-gold:#f8ffe8;--tint:#38382d;
+  --ready:#a4ed75;--done:#ffdc68;--locked:#a0afbd;--green:#9ed97d;
+  --hero:#497832;--bar:#94db63;
+  --radius:1px;--small:1px;--number-font:"Consolas",monospace;
+  --stone:inset 0 2px #84919a88,inset 2px 0 #76869688,inset 0 -3px #121921cc,inset -2px 0 #19232bb8;
+  --frame:inset 0 2px #657383,inset 2px 0 #56616c,inset 0 -2px #0f151a,inset -2px 0 #0f151a;
+  --text:1.5px 2px 0 #080f19a6;
+}
+[data-theme=pixels] {
+  & #topbar { background:#222c36;border-bottom:3px solid #0d121a;box-shadow:inset 0 -2px #465460,inset 0 2px #384650 }
+  & .brand strong { text-shadow:2px 2px #643d21;color:#ffdf74 }
+  & #logo svg { color:#b7ec73;filter:none }
+  & .themes { border-radius:0;border:2px solid #10161d;background:#18222b;padding:2px }
+  & .themes button { border-radius:0;color:#c6cfd9;font-weight:600;text-shadow:var(--text) }
+  & .themes button[aria-pressed=true] { background:#456232;color:#f1ffc8;border-color:#7e9d5c;box-shadow:inset 0 2px #acd57866,inset 0 -3px #23392199 }
+  & .win-controls button { border-radius:0 }
+  & .primary { border-radius:1px;background:#4c8037;box-shadow:inset 0 2px #aad579,inset 2px 0 #88ae62,inset -2px 0 #2c4524,inset 0 -4px #2e4b24;
+     color:#f6ffe8;border:2px solid #121e14;font-weight:600;text-shadow:1px 2px #183419;letter-spacing:.4px }
+  & .primary:hover { background:#609941;filter:none }
+  & .danger { box-shadow:var(--stone);border:2px solid #140f17;text-shadow:var(--text) }
+  & .tool,& .canvas-top .tool,& .zoom-tools,& #help { border:2px solid #10161f;background:#3a4754;box-shadow:var(--stone);color:#f0f6fc;text-shadow:var(--text);backdrop-filter:none }
+  & .tool:hover,& .canvas-top .tool:hover,& .board-tools .tool[aria-pressed=true],& #help:hover { background:#586775;border-color:#171f27;color:#fff3b5 }
+  & .zoom-tools button { color:#f2f2e9;border-radius:0;text-shadow:var(--text) }
+  & .zoom-tools button:hover { background:#596575 }
+  & .zoom-tools .divider { background:#131b22;box-shadow:1px 0 #6a7580 }
+  & #board,& .scenery { background:#fff }
+  & .wires .ghost { stroke:#265391 }
+  & .tip-bridge { fill:#688bb1 }
+  & .chapter { border-radius:0 }
+  & .chapter .chapter-name { position:absolute;left:50%;transform:translateX(-50%);max-width:172px;line-height:1.45 }
+  & .wire.bridge { --path:#95b5ec }
+  & .wire.association .track,& .wire.association .line { stroke-dasharray:8 11;stroke-linecap:butt }
+  & .wire.association .line { stroke:#91b6ec }
+  & .tiny-tag { border:2px solid #1b2432;border-radius:0;box-shadow:inset 1px 1px #72808c,inset -1px -1px #1a2633;background:#3c4c61;color:#ffedc4 }
+  & .legend { background:#101823d9;box-shadow:inset 0 0 0 2px #404b58,0 0 0 2px #121723;color:#fff;padding:9px 12px;gap:15px }
+  & .legend span { text-shadow:var(--text) }
+  & .dot { border-radius:0;box-shadow:none }
+  & .wire { --path:#a7b0ba }
+  & .wire * { stroke-linejoin:miter;stroke-linecap:square;shape-rendering:crispEdges }
+  & .wire .track { stroke:#131821;stroke-width:8;opacity:1;filter:none }
+  & .wire.done { --path:#ffda60 }
+  & .wire.ready { --path:#a4ef64 }
+  & .wire .line,& .wire.related:not(.locked) .line { stroke-width:3.5;stroke-dasharray:none;opacity:1 }
+  & .wire .flow { stroke:#fffbd1;stroke-width:3;stroke-dasharray:6 125;filter:none;animation:pixel-flow 2.1s steps(35) infinite }
+  & .tip-locked { fill:#e0e8f1 }
+  & .wire:hover .line { stroke:#fff;stroke-width:5 }
+  & .chapter { --frame-light:#86929d;--frame-mid:#5e6d79;--frame-deep:#39454d;--slot:#252f3b;--border-dark:#12171e }
+  & .chapter.ready { --frame-light:#c6f78e;--frame-mid:#80ba4d;--frame-deep:#406334;--slot:#233c26 }
+  & .chapter.done { --frame-light:#fff5ae;--frame-mid:#e8b73d;--frame-deep:#946421;--slot:#492f21 }
+  & .chapter .face,& .chapter.selected .face {
+    width:76px;height:76px;border-radius:0;border:4px solid var(--border-dark);
+    background:var(--frame-mid);box-shadow:inset 4px 4px var(--frame-light),inset -4px -4px var(--frame-deep),0 4px #050b1855;
+  }
+  & .face:before { inset:7px;opacity:1;background:var(--slot);border-radius:0;border:0;box-shadow:inset 3px 3px var(--border-dark),2px 2px var(--frame-light) }
+  & .sprite { position:relative;image-rendering:pixelated;filter:drop-shadow(2px 3px #0004) }
+  & .chapter.locked .sprite { opacity:.79;filter:grayscale(.8) brightness(.86) }
+  & .chapter .mark { right:-2px;bottom:-2px;width:23px;height:23px;border-radius:0;border:2px solid var(--border-dark);
+    color:#20380f;background:#a6e366;box-shadow:inset 2px 2px #efffa6,inset -2px -2px #4f7d2d }
+  & .chapter.locked .mark { color:#d3dee8;box-shadow:var(--stone);background:#3c4d5f;border-color:#161d29 }
+  & .chapter .chapter-name,& .chapter.selected .chapter-name {
+    background:#0b111ece;border:1.5px solid #111c2b;box-shadow:inset 0 0 0 1px #93a7bd4a;
+    color:#fff6e1;padding:3px 9px;text-shadow:1px 2px #0b0e18;font-weight:600;top:86px;letter-spacing:.8px;font-size:14px;border-radius:0;
+  }
+  & .chapter.selected .chapter-name { top:91px;color:#f3ffbf;box-shadow:inset 0 0 0 1px #c0fa6e88 }
+  & .chapter.locked .chapter-name { color:#c5cdda }
+  & .chapter:is(.selected,.anchor) .orb:before {
+    content:"";position:absolute;inset:-4px;
+    background:linear-gradient(#fffbcc,#fffbcc) left top/14px 3px,linear-gradient(#fffbcc,#fffbcc) left top/3px 14px,
+               linear-gradient(#fffbcc,#fffbcc) right top/14px 3px,linear-gradient(#fffbcc,#fffbcc) right top/3px 14px,
+               linear-gradient(#fffbcc,#fffbcc) left bottom/14px 3px,linear-gradient(#fffbcc,#fffbcc) left bottom/3px 14px,
+               linear-gradient(#fffbcc,#fffbcc) right bottom/14px 3px,linear-gradient(#fffbcc,#fffbcc) right bottom/3px 14px;
+    background-repeat:no-repeat;filter:drop-shadow(2px 2px #111c20)
+  }
+  & #side { border-left:3px solid #0d131b;box-shadow:inset 3px 0 #55606b,inset 0 2px #46505b;background:#242d37 }
+  & .progress-info h2,& .current-name h3,& #cabinet h2 { text-shadow:var(--text) }
+  & .progress-text b,& .gauge strong { color:var(--gold);text-shadow:var(--text) }
+  & .current-name .state-label { border-radius:0 }
+  & .gauge { background:#161e27;border:3px solid #11171c;box-shadow:var(--stone);padding-bottom:7px }
+  & .gauge svg { display:none }
+  & .gauge:after { content:"";position:absolute;bottom:9px;left:12%;width:76%;height:6px;
+    background:linear-gradient(90deg,#9edf65 calc(var(--percent)*1%),#314535 0);box-shadow:0 0 0 2px #0d1217 }
+  & .gauge strong { font-size:22px }
+  & .chapter-note { color:var(--dim) }
+  & .prereq { background:#17232c;border-radius:0 }
+  & .reward-card { background:#1c252e;border:2px solid #101820;box-shadow:var(--frame) }
+  & .reward-card:hover { background:#303e4c }
+  & .reward-card.ready { border-color:#749b57;background:#263a2d }
+  & .reward-card:is(.claimed,.redeemed) { border-color:#8c7140;background:#37352e }
+  & .bar { height:6px;border-radius:0;box-shadow:0 0 0 1px #0e141a;background:#3a4956 }
+  & .bar>i { background:var(--bar);box-shadow:inset 0 2px #ccff9a88 }
+  & #save { background:#1d262f;border-color:#131920 }
+  & .panel,& .popover,& #link-hint,& .notice { border:3px solid #131c22;border-radius:0;box-shadow:var(--frame),0 12px 44px #02081766;background:#25313b }
+  & .panel::backdrop { backdrop-filter:none }
+  & .dialog-head { background:#35414d;box-shadow:var(--stone);text-shadow:var(--text) }
+  & .icon-grid span,& .switches span,& .filters button,& .choice,& .chip,& .hero-icon { border-radius:0 }
+  & .icon-grid span,& .switches span { box-shadow:var(--stone) }
+  & .icon-grid input:checked+span,& .switches input:checked+span { border-color:#afe777;background:#456235;box-shadow:var(--stone);color:#fbffe0 }
+  & #achievement { background:#1c232c;border:3px solid #0b0f15;box-shadow:var(--frame),0 5px #11172266;color:white;text-shadow:var(--text) }
+  & #achievement small { color:#ffe967;font-weight:600 }
+  & #achievement.show { animation-name:pixel-arrive }
+  & .achievement-icon { border:0;background:none;border-radius:0 }
+}
+@keyframes pixel-flow { to{stroke-dashoffset:-131} }
+@keyframes pixel-arrive { 0%{opacity:0;transform:translateX(110%)}11%,87%{opacity:1;transform:none}100%{opacity:0;transform:translateX(110%)} }
+@media(max-width:1000px){
+  html[data-theme=pixels] .legend { padding:7px 9px;gap:9px }
+}
