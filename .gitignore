@@ -1,0 +1,9 @@
+node_modules/
+release/
+checks/
+交付/
+*.db*
+*.sqlite*
+*.startrail
+*.log
+*.tmp
