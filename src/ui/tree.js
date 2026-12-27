@@ -7,7 +7,7 @@ const groupAction=(action,glyph,title)=>`<button data-tree-action="${action}" ti
 const nodeTransform=n=>`translate(${n.x}px,${n.y}px) scale(${n.scale})`;
 function groupHTML(g){
   const title=esc(g.title);
-  return `<button class="handle-title" data-grip="${g.id}" title="拖动整棵树 · ${title}">${icon('grip',15)}<span>${title}</span></button>
+  return `<button class="handle-title" data-grip="${g.id}" title="拖动整棵树 · ${title}${g.doneAt?' · 已完成':''}">${icon('grip',15)}<span>${title}</span>${g.doneAt?icon('circleCheck',16):''}</button>
     <div class="handle-actions">
       ${groupAction('less','minus','缩小这棵树')}
       <button data-tree-action="reset" title="恢复原始大小">${Math.round(g.scale*100)}%</button>
@@ -25,10 +25,10 @@ function chapterHTML(n,pixel){
     return `<span class="orb"><span class="face">${sprite(n.icon,44)}</span>${badge}</span><span class="chapter-name">${esc(n.title)}</span>`;
   }
   const count=[...n.title].length;
-  const serial=n.slot??n.serial;
+  const serial=n.isEnd&&n.slot==null?'':n.slot??n.serial;
   return `<span class="orb"><span class="face">
     <span class="serial">${serial}</span>
-    <span class="chapter-name ${count>4?'long':count<4?'short':''}">${esc(n.title)}</span>
+    <span class="chapter-name ${count>4?'long':count<4?'short':''}">${n.isEnd?'<span>'+esc(n.title.slice(0,-5))+'</span>复习与自测':esc(n.title)}</span>
     <i class="sigil">${icon(n.icon,18,1.45)}</i>
     </span></span>`;
 }
@@ -47,7 +47,7 @@ export class TreeCanvas {
     this.routes=this.wires.querySelector('.routes');
     this.ghost=this.wires.querySelector('.ghost');
     this.handleEvents();
-    new ResizeObserver(()=>{if(this.data)this.auto?this.fit():this.transform()}).observe(el);
+    new ResizeObserver(()=>{if(this.data&&el.clientWidth)this.auto?this.fit():this.transform()}).observe(el);
   }
   get center(){return {x:-this.tx/this.zoom,y:-this.ty/this.zoom}}
   get room(){
@@ -63,6 +63,7 @@ export class TreeCanvas {
     this.world.style.setProperty('--canvas-zoom',this.zoom);
   }
   fit(treeId){
+    if(!this.el.clientWidth)return;
     const groups=treeId&&this.groups.has(treeId)?[this.groups.get(treeId)]:[...this.groups.values()];
     const box=forestBounds(groups),r=this.room;
     this.auto=!treeId||this.groups.size===1;
@@ -158,18 +159,18 @@ export class TreeCanvas {
     const fragment=document.createDocumentFragment();
     for(const t of data.trees){
       const el=document.createElement('div');
-      el.dataset.tree=t.id;el.className='tree-handle';el.innerHTML=groupHTML(t);
+      el.dataset.tree=t.id;el.className='tree-handle'+(t.doneAt?' finished':'');el.innerHTML=groupHTML(t);
       this.handles.append(el);
       this.groups.set(t.id,{...t,el,members:[],seq:0});
     }
     // Only the ten-ball layout reserves all ten numbers. A bare root branches at 2.
     for(const raw of data.nodes)if(raw.slot!==null){
       const g=this.groups.get(raw.treeId);
-      g.seq=Math.max(g.seq,g.template==='basic'||raw.slot>1?10:1);
+      g.seq=Math.max(g.seq,g.template==='basic'||(raw.slot>1&&g.template!=='empty')?10:1);
     }
     for(const raw of data.nodes){
       const g=this.groups.get(raw.treeId);
-      const serial=raw.slot??++g.seq;
+      const serial=raw.isEnd&&raw.slot===null?'':raw.slot??++g.seq;
       const scale=g.scale*(!this.pixel&&raw.slot===1&&g.template!=='legacy'?1.25:1);
       const title=raw.title||serial+' 号球';
       const caption=title===g.title?title:g.title+' · '+title;
@@ -178,8 +179,9 @@ export class TreeCanvas {
       const btn=document.createElement('button');
       btn.type='button';btn.className='chapter '+n.status;btn.dataset.node=n.id;btn.dataset.number=String(n.serial);
       if(n.slot===1&&g.template!=='legacy')btn.classList.add('root-orb');
+      if(n.isEnd)btn.classList.add('review-orb');
       btn.setAttribute('aria-label',caption+'，'+labels[n.status]);
-      btn.title=caption+' · '+labels[n.status]+(n.status==='draft'?' · 点击填写':(n.status==='ready'?' · 双击完成':'')+' · 右键编辑');
+      btn.title=caption+' · '+labels[n.status]+(n.isEnd?' · 双击查看复习与自测':n.status==='draft'?' · 点击填写':(n.status==='ready'?' · 双击完成':'')+' · 右键编辑');
       btn.style.transform=nodeTransform(n);btn.style.setProperty('--tree-scale',scale);
       btn.innerHTML=chapterHTML(n,this.pixel);
       fragment.append(btn);this.buttons.set(n.id,btn);
@@ -248,7 +250,7 @@ export class TreeCanvas {
       this.last=null;this.hooks.select(id);this.hooks.edit(id);return;
     }
     const now=performance.now();
-    if(!keyboard&&this.last===id&&now-this.lastTime<385&&this.index.get(id).status==='ready'){
+    if(!keyboard&&this.last===id&&now-this.lastTime<385&&(this.index.get(id).status==='ready'||this.index.get(id).isEnd)){
       this.last=null;this.hooks.complete(id);
     }else{
       this.last=id;this.lastTime=now;this.hooks.select(id);

@@ -2,11 +2,13 @@ import { $, $$, esc, rpc, toast, warn, dateText, hydrateIcons, shake, nodeLabel,
 import { icon,logo,rewardArt,sprite } from './icons.js';
 import { TreeCanvas } from './tree.js';
 import { Fireworks,Synth } from './effects.js';
+import { ExamUI } from './exam-ui.js';
+import { Statistics } from './stats.js';
 import { Panels } from './panels.js';
 
 const audio=new Synth(), fx=new Fireworks($('#effects'));
 const dom=document.documentElement;
-let state,selected,active,tree,panels,items,celebrationTimer,chain=Promise.resolve();
+let page="study",exams,statistics,state,selected,active,tree,panels,items,celebrationTimer,chain=Promise.resolve();
 const find=id=>items.get(id);
 const pixel=()=>state.prefs.theme==='pixels';
 const resolveSelection=(treeId)=>state.nodes.find(n=>n.treeId===treeId&&n.status==='ready')?.id
@@ -44,7 +46,7 @@ function updateDashboard(){
     const amount=Math.round(100*r.have/r.total);
     const label=r.status==='locked'?`${r.have}<span>/</span>${r.total}`:rewardNames[r.status];
     const desc=r.kind==='real'?'现实奖励':'虚拟徽章';
-    const hint=r.status==='locked'?rewardHint(r,qualified):rewardNames[r.status];
+    const hint=r.status==='locked'?rewardHint(r,qualified,state):rewardNames[r.status];
     return `<button data-reward="${r.id}" class="reward-card ${r.status}" title="${esc(r.title+' · '+hint)}">
       <span class="reward-icon">${rewardArt(r.icon,pixel(),56)}</span>
       <span class="reward-copy"><span class="reward-head"><b>${esc(r.title)}</b>${icon(({locked:'lock',ready:'gift',claimed:'check',redeemed:'circleCheck'})[r.status],15,2)}</span>
@@ -64,6 +66,20 @@ function updateSelection(){
     target.innerHTML=`<div class="idle">${icon('book',24)}<span>选中章节后，在这里查看详情</span></div>`;
     return;
   }
+  if(n.isEnd){
+    const attempts=state.reviews.filter(r=>r.treeId===n.treeId);
+    const recent=attempts.slice().sort((a,b)=>a.date.localeCompare(b.date)).at(-1);
+    const locked=n.status==='locked';
+    target.innerHTML=`<div class="section-line">
+      <h2 class="small-title">${n.doneAt?'整棵树已完成':'学习树终点'}</h2>
+      <div class="short-tools">${iconButton('details','info','查看章节详情')}${iconButton('locate','focus','定位复习终点')}${iconButton('edit','edit','编辑复习终点')}</div></div>
+      <div class="current-name"><h3 title="${esc(n.title)}">${esc(n.title)}</h3>${nodeLabel(n)}</div>
+      <div class="parents">${locked?n.missing.map(id=>`<button class="prereq" title="${esc(qualified(id))}" data-locate="${id}">${icon('arrow',13)}${esc(qualified(id))}</button>`).join(''):
+        recent?`已复习 ${attempts.length} 次 · 最近 ${recent.date}${recent.score!=null?' · '+recent.score+'/'+recent.max+' 分':''}`:'记录首次复习后，整棵树就会点亮。'}</div>
+      <div class="action-row"><button class="wide ${locked?'tool':'primary'}" data-action="review">
+        ${icon(locked?'lock':'clock',17)}${locked?'还需完成 '+n.missing.length+' 章':n.doneAt?'再次复习 · 查看记录':'复习与自测'}</button></div>`;
+    return;
+  }
   if(n.status==='draft'){
     target.innerHTML=`<div class="section-line"><h2 class="small-title">${esc(groupTitle(active))}</h2>
       ${iconButton('locate','focus','定位编号球')}</div>
@@ -73,6 +89,7 @@ function updateSelection(){
     return;
   }
   const isRoot=n.slot===1&&state.trees.some(t=>t.id===active&&t.template!=='legacy');
+  const current=state.trees.find(t=>t.id===active);
   const finished=n.status==='done',locked=n.status==='locked';
   const missing=n.missing.length;
   const note=n.note;
@@ -90,8 +107,9 @@ function updateSelection(){
     ${finished ? `<button class="tool wide undo" data-action="undo" title="${esc(n.block||'撤销这次完成')}">${icon(n.block?'lock':'undo',16)}撤销完成</button>`
     : locked ? `<button class="tool wide" data-action="details">${icon('lock',16)}还需完成 ${missing} 章</button>`
     : `<button class="primary wide" data-action="done">${icon('circleCheck',18,2)}完成章节</button>`}
-    ${isRoot?`<button class="tool branch-btn" data-action="child" title="以 1 号球为前置添加分支">${icon('add',16)}添加分支</button>`:`<button class="tool" data-action="child" title="添加后续章节" aria-label="添加后续章节">${icon('redraw',18)}</button>`}
+    ${current?.doneAt?'':isRoot?`<button class="tool branch-btn" data-action="child" title="以 1 号球为前置添加分支">${icon('add',16)}添加分支</button>`:`<button class="tool" data-action="child" title="添加后续章节" aria-label="添加后续章节">${icon('redraw',18)}</button>`}
     </div>
+    ${isRoot&&!current.endId?`<button data-action="endpoint" class="text-btn endpoint-add">${icon('add',15)}添加复习与自测</button>`:''}
     ${finished?`<div class="done-date">${dateText(n.doneAt)} 完成</div>`:''}`;
 }
 function updateSound(){
@@ -118,11 +136,16 @@ function paint(next,opts={}){
   if(!find(selected)||find(selected).treeId!==active)selected=resolveSelection(active);
   dom.classList.toggle('no-forest',!state.trees.length);
   dom.classList.toggle('no-side',!state.trees.length&&!state.rewards.length);
-  $('#quick-reward').hidden=!!state.trees.length||!!state.rewards.length;
+  $('#quick-reward').hidden=page==='study'&&(!!state.trees.length||!!state.rewards.length);
   $('#progress').hidden=$('#selection').hidden=!state.trees.length;
   dom.dataset.theme=state.prefs.theme;
   dom.classList.toggle('reduced',state.prefs.reduceMotion);
-  for(const b of $$('[data-theme-id]'))b.setAttribute('aria-pressed',String(b.dataset.themeId===state.prefs.theme));
+  const toggle=$('#theme-toggle');
+  toggle.dataset.themeId=pixel()?'cosmos':'pixels';
+  toggle.ariaLabel=toggle.title=pixel()?'切换到深色生命树':'切换到浅色像素树';
+  if(!old||old.prefs.theme!==state.prefs.theme)toggle.innerHTML=icon(pixel()?'moon':'sun',21,1.8);
+  if(page==='exam')exams.render();
+  if(page==='stats')statistics.render();
   updateSound();
   if(!opts.prefsOnly||old?.prefs.theme!==state.prefs.theme)tree.render(state,selected,opts.fit,active,opts.retain);
   updateDashboard();updateSelection();
@@ -145,7 +168,80 @@ function persist(run,opts={}){
   chain=chain.then(execute,execute);
   return chain;
 }
-function save(a,opts={}){return persist(rev=>rpc('apply',rev,a),opts)}
+async function save(a,opts={}){
+  const before=state;
+  const result=await persist(rev=>rpc('apply',rev,a),opts);
+  if(result&&a.type==='exam.put'){
+    const ready=result.rewards.filter(r=>r.status==='ready'&&before.rewards.some(b=>b.id===r.id&&b.status==='locked'));
+    if(ready.length)celebrate({title:ready[0].title,icon:ready[0].icon},'考试奖励已解锁',
+      ready.length+' 份奖励可领取',{reward:true,pos:{x:innerWidth*.5,y:innerHeight*.36}});
+  }
+  return result;
+}
+function switchPage(next){
+  if(tree.linkMode)tree.setMode(false);
+  page=next;
+  dom.dataset.page=page;
+  for(const b of $$('nav [data-page]')){
+    b.setAttribute('aria-pressed',String(b.dataset.page===page));
+    $('#'+b.dataset.page+'-view').hidden=b.dataset.page!==page;
+  }
+  $('#quick-reward').hidden=page==='study'&&(!!state.trees.length||!!state.rewards.length);
+  $('#quick-reward').ariaLabel=$('#quick-reward').title=page==='study'?'新建奖励':'我的奖励';
+  $('#achievement').hidden=true;
+  $('#notices').replaceChildren();
+  fx.events.length=0;
+  if(page==='study'){
+    if(tree.auto)tree.fit();else tree.transform();
+  }else if(page==='exam')exams.render();
+  else statistics.render();
+}
+function openStudy(id){
+  switchPage('study');if(id)activate(id,true);
+}
+function openGoal(id,examId){
+  switchPage('exam');if(id)exams.focusGoal(id);
+  if(examId)exams.select(examId,true);
+}
+async function createStudy({goalId,examId,id,title}){
+  let name=title;
+  for(let i=2;state.trees.some(t=>t.title===name);i++){
+    const suffix=' '+i;
+    name=title.slice(0,48-suffix.length)+suffix;
+  }
+  const next=await save({type:'tree.put',title:name,template:'empty',orientation:'normal',scale:1,...tree.newLocation(1),
+    weakness:{goalId,examId,id}},{treeFocus:true,fit:true});
+  if(next){openStudy(next.focus);toast('已关联学习树「'+name+'」')}
+  return next;
+}
+async function addEndpoint(id){
+  const next=await save({type:'tree.endpoint',id},{selectFocus:true,fit:page==='study'});
+  if(next){openStudy(id);select(next.focus,true);toast('已添加复习与自测')}
+  return next;
+}
+function showRewards(){
+  if(page==='study')return panels.reward();
+  panels.show('我的奖励',`<div class="all-rewards">${$('#rewards').innerHTML||'<p class="inline-note">还没有奖励。可以为学习树或考试成绩设一份奖励。</p>'}</div>`,
+    {cls:'compact',extra:`<button class="text-btn" type="button" data-action="new">${icon('add',15)}新建奖励</button>`});
+  panels.bind('new',()=>panels.reward());
+  for(const b of $$('#dialog [data-reward]'))b.onclick=()=>openReward(b.dataset.reward);
+}
+async function submitReview(action){
+  const t=state.trees.find(t=>t.id===action.treeId);
+  const before=state;
+  const next=await save(action);
+  if(!next)return null;
+  const unlocked=next.rewards.filter(r=>r.status==='ready'&&before.rewards.find(b=>b.id===r.id)?.status==='locked');
+  if(page==='study')select(t.endId,true);
+  if(!t.doneAt){
+    const sources=page==='study'?next.nodes.filter(n=>n.treeId===t.id&&n.doneAt&&!n.isEnd).slice(0,24).map(n=>tree.position(n.id)).filter(Boolean):[];
+    celebrate({...t,icon:'medal'},'整棵学习树已点亮',unlocked.length?unlocked.length+' 份奖励可领取':'随时可以回来复习',
+      {reward:true,sources,pos:page==='study'?tree.position(t.endId):{x:innerWidth/2,y:innerHeight*.36}});
+  }else{
+    audio.play('tap');toast('已记录第 '+next.reviews.filter(r=>r.treeId===t.id).length+' 次复习');
+  }
+  return next;
+}
 const preference=patch=>save({type:'prefs',patch},{prefsOnly:true,resetOnError:true});
 function select(id,reveal=false){
   if(!find(id))return;
@@ -163,11 +259,15 @@ function celebrate(item,title,detail,opts={}){
   celebrationTimer=setTimeout(()=>{box.hidden=true},3400);
   audio.play(opts.reward?'reward':'complete');
   const r=$('#board').getBoundingClientRect();
-  const pos=opts.pos||{x:r.left+r.width/2,y:r.top+r.height*.43};
+  const pos=opts.pos||(page==='study'?{x:r.left+r.width/2,y:r.top+r.height*.43}:{x:innerWidth/2,y:innerHeight*.43});
   fx.start(pos.x,pos.y,state.prefs,opts);
 }
 async function complete(id) {
   const n=find(id);
+  if(n?.isEnd){
+    if(n.status!=='locked')return panels.review(id);
+    return panels.nodeDetail(id);
+  }
   if(n?.status!=='ready')return;
   selected=id;active=n.treeId;
   const before=state;
@@ -205,6 +305,7 @@ function linkHint(on,n,kind){
 }
 function wireEvents(){
   for(const b of $$('[data-window]')) b.onclick=()=>rpc('window',b.dataset.window);
+  for(const b of $$('nav [data-page]'))b.onclick=()=>switchPage(b.dataset.page);
   for(const b of $$('[data-theme-id]'))b.onclick=async()=>{
     if(b.dataset.themeId===state.prefs.theme)return;
     if(await preference({theme:b.dataset.themeId}))audio.play('tap');
@@ -228,7 +329,7 @@ function wireEvents(){
   $('#fit').onclick=()=>tree.fit();
   $('#new-tree').onclick=$('#empty-add').onclick=()=>panels.treeEditor();
   $('#forest-list').onclick=()=>panels.forestList();
-  $('#quick-reward').onclick=()=>panels.reward();
+  $('#quick-reward').onclick=showRewards;
   $('#arrange').onclick=()=>panels.layout();
   $('#help').onclick=()=>panels.help();
   $('#demo').onclick=()=>panels.demo();
@@ -257,7 +358,7 @@ function wireEvents(){
       'add-here':()=>panels.node(),list:()=>panels.search(),locate:()=>tree.reveal(selected,true),
       edit:()=>panels.node(selected),details:()=>panels.nodeDetail(selected),
       child:()=>panels.node(null,[selected]),done:()=>complete(selected),
-      undo:()=>panels.undo(selected)
+      review:()=>complete(selected),endpoint:()=>addEndpoint(active),undo:()=>panels.undo(selected)
     })[b.dataset.action]?.();
   };
   document.addEventListener('keydown',e=>{
@@ -268,7 +369,7 @@ function wireEvents(){
       else $('#achievement').hidden=true;
       return;
     }
-    if($('#dialog').open||e.target.matches('input,textarea,select')||e.altKey)return;
+    if(page!=='study'||$('#dialog').open||e.target.matches('input,textarea,select')||e.altKey)return;
     const key=e.key.toLowerCase();
     if(e.ctrlKey){
       if(key==='n')e.shiftKey?panels.treeEditor():panels.node();
@@ -281,7 +382,7 @@ function wireEvents(){
     }else if(key==='f')tree.fit();
     else if(key==='l')$('#connect').click();
     else if(key==='?')panels.help();
-    else if(key==='e'&&selected)panels.node(selected);
+      else if(key==='e'&&selected)panels.node(selected);
     else return;
     e.preventDefault();
   });
@@ -302,9 +403,10 @@ async function boot(){
   });
   panels=new Panels({
     get state(){return state},get active(){return active},activate,qualified,tree,icons,limits,version,find,select,save,pixel,complete,
-    play:s=>audio.play(s),celebrate,
+    play:s=>audio.play(s),celebrate,submitReview,addEndpoint,openGoal,openStudy,createStudy,switchPage,openReward,
     restore:token=>persist(rev=>rpc('restore',rev,token),{fit:true,reset:true})
   });
+  exams=new ExamUI(panels);statistics=new Statistics(panels);
   paint(initial,{fit:true});wireEvents();
   $('#loading').remove();
   if(initial.recovered)panels.recovery(initial.recovered);

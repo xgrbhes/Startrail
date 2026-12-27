@@ -225,7 +225,7 @@ async function exercise(){
   assert.deepEqual(context.errors,[]);
   status('reward rule switching, badge claim, duplicate and delete, persisted state after a real restart');
   await close();
-  const file=path.join(profile,'vault-v2','study.sqlite');
+  const file=path.join(profile,'vault-v3','study.sqlite');
   fs.writeFileSync(file,'failure injection, temporary profile only');
   context=await launch(profile);
   assert.match(await context.page.locator('#dialog-title').textContent(),/自动找回/);

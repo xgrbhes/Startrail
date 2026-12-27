@@ -2,7 +2,14 @@ import {$,$$,esc,toast,warn} from './common.js';
 import {icon} from './icons.js';
 
 // A thumbnail is just a diagram. No record is created until the form is submitted.
-function preview(direction,legacy=false){
+function preview(direction,legacy=false,free=false,end=false){
+  if(free&&end){
+    const [start,finish]=direction==='reverse'?[99,29]:[29,99];
+    return `<svg viewBox="0 0 120 128" aria-hidden="true"><path d="M60 ${start}V${finish}" stroke="currentColor" stroke-width="1.5" opacity=".55"/>
+      <circle cx="60" cy="${start}" r="13" fill="currentColor"/><text x="60" y="${start+4}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--panel)">1</text>
+      <circle cx="60" cy="${finish}" r="10" stroke="currentColor" stroke-width="1.5" fill="var(--tile)"/></svg>`;
+  }
+  if(free)direction='empty';
   if(direction==='empty')return `<svg viewBox="0 0 120 128" aria-hidden="true"><circle cx="60" cy="64" r="14" fill="currentColor"/><text x="60" y="68" text-anchor="middle" font-size="12" font-weight="600" fill="var(--panel)">1</text></svg>`;
   const reverse=direction==='reverse';
   const points=[[60,12],[91,25],[29,25],[91,51],[29,51],[60,64],[91,78],[29,78],[60,90],[60,116]];
@@ -25,7 +32,7 @@ export class ForestPanels {
     const mode=t?.orientation||'normal';
     const modeButtons=modes.map(([key,name])=>`<label class="template-tile">
       <input type="radio" name="layout" value="${key}" ${mode===key?'checked':''}>
-      <span>${preview(key,t?.template==='legacy')}<b>${name}</b></span></label>`).join('');
+      <span>${preview(key,t?.template==='legacy',t?.template==='empty',t?.endId)}<b>${name}</b></span></label>`).join('');
     this.show(t?'编辑生命之树':'新建生命之树',`
       <label class="field">${t?.template==='legacy'?'树名':'总章节名称'}<input data-focus type="text" name="title" value="${esc(t?.title)}" placeholder="请填写名称" maxlength="48" required></label>
       <fieldset><legend>${t?'方向':'起始布局'}</legend><div class="templates">${modeButtons}</div></fieldset>
@@ -34,7 +41,8 @@ export class ForestPanels {
         <label for="tree-size">树的大小</label><output id="tree-value">${scale}%</output>
         <input id="tree-size" name="scale" type="range" min="45" max="180" step="1" value="${scale}">
         <div>${[60,100,140].map((n,i)=>`<button type="button" data-size-preset="${n}">${['小树','标准','大树'][i]}</button>`).join('')}</div>
-      </div>`,{
+      </div>
+      ${t&&!t.endId?button('add-endpoint','添加复习与自测','tool','flag'):''}`,{
         cls:'tree-editor',extra:t?button('remove-tree','删除这棵树','text-btn red','trash'):'',
         primary:t?'保存修改':'创建',
         submit:async form=>{
@@ -50,8 +58,8 @@ export class ForestPanels {
     const radioChange=()=>{
       const mode=$('[name=layout]:checked',this.d).value;
       $('.layout-info',this.d).textContent=t?'翻转只改变排列方向，原有连线和完成记录会保留。':
-        mode==='empty'?'只创建 1 号总章。选中它，点“添加分支”向下展开。':
-        (mode==='normal'?'1 号在下，10 号在上。':'1 号在上，10 号在下。')+'点 2–10 号球填写章节，9 条线均可修改。';
+        mode==='empty'?'从 1 号总章开始，按需添加分支。收尾时可在「全部树」添加不带编号的复习终点。':
+        (mode==='normal'?'1 号在下，10 号在上。':'1 号在上，10 号在下。')+'2–9 号由你填写，10 号是随树名更新的复习与自测。';
     };
     for(const r of $$('[name=layout]',this.d))r.onchange=radioChange;
     radioChange();
@@ -63,17 +71,35 @@ export class ForestPanels {
     slider.oninput=sync;
     for(const b of $$('[data-size-preset]',this.d))b.onclick=()=>{slider.value=b.dataset.sizePreset;sync()};
     sync();this.bind('remove-tree',()=>this.removeTree(t));
+    this.bind('add-endpoint',()=>{
+      const form=new FormData(this.form);
+      if(form.get('title').trim()!==t.title||form.get('layout')!==t.orientation||Number(form.get('scale'))!==scale)
+        return warn('请先保存对树的修改，再添加复习与自测。');
+      return this.addEnd(t.id);
+    });
+  }
+  async addEnd(id){
+    if(this.busy)return;
+    this.busy=true;
+    try{if(await this.app.addEndpoint(id))this.close()}finally{this.busy=false}
   }
   removeTree(t){
     const ids=new Set(this.state.nodes.filter(n=>n.treeId===t.id).map(n=>n.id));
-    const r=this.state.rewards.find(r=>r.proof.some(p=>ids.has(p))||r.rule.ids?.some(p=>ids.has(p)));
+    const r=this.state.rewards.find(r=>!['exam','record'].includes(r.rule.type)&&(r.proof.some(p=>ids.has(p))||
+      (r.rule.type==='trees'?r.rule.ids.includes(t.id):r.rule.ids?.some(p=>ids.has(p)))));
     if(r)return warn(`「${r.title}」引用了这棵树，请先处理这份奖励。`);
+    const direct=this.state.goals.find(g=>g.treeIds.includes(t.id));
+    if(direct)return warn(`请先编辑考试树「${direct.title}」，在关联学习树中取消勾选这棵树。`);
+    const linked=this.state.goals.find(g=>g.exams.some(e=>e.weaknesses.some(w=>w.treeId===t.id)));
+    if(linked)return warn(`考试树「${linked.title}」中的薄弱点关联了这棵树，请先解除关联。`);
+    const reviews=this.state.reviews.filter(item=>item.treeId===t.id).length;
     const affected=this.state.nodes.filter(n=>n.treeId!==t.id&&n.parents.some(p=>ids.has(p)));
     const completed=affected.find(n=>n.doneAt);
     if(completed)return warn(`「${this.app.qualified(completed.id)}」已完成并依赖这棵树，不能删除。`);
     const count=this.state.nodes.reduce((sum,n)=>sum+n.parents.filter(p=>ids.has(p)!==ids.has(n.id)).length,0)
       +this.state.links.filter(e=>ids.has(e.from)!==ids.has(e.to)).length;
     this.confirm('删除生命之树',`<p>将删除「${esc(t.title)}」的 ${ids.size} 个节点和所有相关连线。${count?`其中有 ${count} 条跨树连线。`:''}</p>
+      ${reviews?`<p>同时删除本树的 ${reviews} 条复习与自测记录。</p>`:''}
       ${affected.length?`<p>以下章节会解除对它的依赖。${affected.map(n=>esc(this.app.qualified(n.id))).join('、')}</p>`:''}
       <p class="muted">会先保留保护快照。其他树和奖励会保留。</p>`,
       '删除这棵树',async()=>{
@@ -86,10 +112,12 @@ export class ForestPanels {
       const members=this.state.nodes.filter(n=>n.treeId===t.id);
       return `<div class="forest-row">
         <button type="button" data-open-tree="${t.id}" title="定位这棵树">
-          <span>${preview(members.length>1?t.orientation:'empty',t.template==='legacy')}</span>
+          <span>${preview(members.length>1?t.orientation:'empty',t.template==='legacy',t.template==='empty',t.endId)}</span>
           <div><b>${esc(t.title)}</b>
-          <small>${t.orientation==='normal'?'正树':'逆树'} · ${Math.round(t.scale*100)}% · ${members.filter(n=>n.doneAt).length} / ${members.filter(n=>n.title).length} 章完成</small></div>
+          <small>${t.template==='empty'?'自建树':t.orientation==='normal'?'正树':'逆树'} · ${Math.round(t.scale*100)}% · ${members.filter(n=>n.doneAt).length} / ${members.filter(n=>n.title).length} 章完成</small></div>
         </button>
+        ${!t.endId?`<button type="button" class="text-btn" data-end-tree="${t.id}" title="为当前树添加复习终点">${icon('add',14)}复习与自测</button>`:
+          t.doneAt?`<button type="button" class="text-btn" data-review-tree="${t.endId}">${icon('circleCheck',14)}再次复习</button>`:''}
         <button type="button" class="icon-btn" data-edit-tree="${t.id}" aria-label="编辑树" title="修改名称、方向和大小">${icon('edit',16)}</button>
       </div>`;
     }).join('');
@@ -97,6 +125,8 @@ export class ForestPanels {
       {cls:'compact',extra:button('create-tree','新建生命之树','text-btn','add'),cancelText:'显示全部'});
     for(const b of $$('[data-open-tree]',this.d))b.onclick=()=>{this.close();this.app.activate(b.dataset.openTree,true)};
     for(const b of $$('[data-edit-tree]',this.d))b.onclick=()=>this.treeEditor(b.dataset.editTree);
+    for(const b of $$('[data-end-tree]',this.d))b.onclick=()=>this.addEnd(b.dataset.endTree);
+    for(const b of $$('[data-review-tree]',this.d))b.onclick=()=>this.review(b.dataset.reviewTree);
     this.bind('create-tree',()=>this.treeEditor());
     this.bind('cancel',()=>{this.close();this.app.tree.fit()});
   }
@@ -105,7 +135,7 @@ export class ForestPanels {
     const nodes=this.state.nodes.filter(n=>n.treeId===id);
     if(!nodes.length)return this.treeEditor(id);
     if(nodes.length<2)return toast('这棵树还没有需要整理的分支。','info');
-    const hasSlots=nodes.some(n=>n.slot>1);
+    const hasSlots=nodes.some(n=>n.slot>1)&&this.state.trees.find(t=>t.id===id)?.template!=='empty';
     this.show('整理当前树',`<p>只调整「${esc(this.state.trees.find(t=>t.id===id).title)}」的位置，保留所有连线和完成记录。</p>
       <div class="layout-options">
         ${hasSlots?button('to-template','还原十球模板中的节点位置','tool','cosmos'):''}
@@ -147,9 +177,12 @@ export class ForestPanels {
       const free=$('[name=kind]:checked',this.d).value==='link';
       $('#start-label').textContent=free?'第一个节点':'前置章节';
       $('#end-label').textContent=free?'第二个节点':'后续章节';
-      $('#edge-help').textContent=free?'两端可以属于不同的树。关联线可以成环，不影响完成顺序。':'所有前置章节完成后才能解锁后续章节。前置关系不能成环。';
+      const end=this.app.find(this.form.elements.to.value)?.isEnd;
+      $('#edge-help').textContent=free?'两端可以属于不同的树。关联线可以成环，不影响完成顺序。':
+        end?'复习终点始终要求学完本树所有已命名章节，也可以增加其他树的前置。':'所有前置章节完成后才能解锁后续章节。前置关系不能成环。';
     };
     for(const b of $$('[name=kind]',this.d))b.onchange=describe;
+    this.form.elements.to.onchange=describe;
     describe();
     if(switcher)$('#existing-link').onchange=e=>{
       if(e.target.value==='')return;

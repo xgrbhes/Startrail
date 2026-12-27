@@ -14,13 +14,17 @@ const digest = bytes => crypto.createHash('sha256').update(bytes).digest();
 const pad = n => String(n).padStart(16,'0');
 const snapshotName = (kind, revision) => kind + '-' + pad(revision) + '.startrail';
 const actionNames = {
+  'tree.endpoint':'添加复习与自测','review.add':'记录复习与自测','review.put':'编辑复习记录','review.remove':'删除复习记录',
+  'goal.put':'保存考试树','goal.remove':'删除考试树',
+  'exam.put':'保存考试成绩','exam.remove':'删除考试记录','weakness.put':'更新薄弱点','weakness.remove':'删除薄弱点',
   'tree.put':'保存生命之树','tree.move':'移动生命之树','tree.arrange':'还原模板排布','tree.remove':'删除生命之树',
   'node.put':'保存章节','node.move':'调整布局','node.done':'完成章节','node.undo':'撤销完成',
   'node.remove':'删除章节','edge.put':'设置连线','edge.remove':'删除连线',
   'reward.put':'保存奖励','reward.remove':'删除奖励','reward.claim':'领取奖励',
   'reward.redeem':'兑现奖励','reward.receipt':'更新兑换记录','demo.clear':'清空示例','prefs':'更改偏好'
 };
-const destructive = new Set(['node.remove','reward.remove','demo.clear','edge.remove','tree.remove','tree.arrange']);
+const destructive = new Set(['node.remove','reward.remove','demo.clear','edge.remove','tree.remove','tree.arrange',
+  'review.remove','goal.remove','exam.remove','weakness.remove']);
 function caption(action, prefs) {
   if (action.type==='node.move' && action.points?.length>1) return '自动整理布局';
   if (action.type==='edge.put' && action.kind==='link') return '设置关联线';
@@ -77,6 +81,8 @@ function atomicWrite(file, bytes) {
 function summary(record) {
   const named=record.state.nodes.filter(n=>n.title);
   return {rev:record.rev, at:record.at, label:record.label, trees:record.state.trees.length, total:named.length,
+    goals:record.state.goals.length,exams:record.state.goals.reduce((count,g)=>count+g.exams.length,0),
+    reviews:record.state.reviews.length,
     completed:record.state.nodes.filter(n => n.doneAt).length, rewards:record.state.rewards.length,
     claimed:record.state.rewards.filter(r => r.claimedAt).length,
     titles:named.slice(0,4).map(n => n.title)};
@@ -203,7 +209,7 @@ class Vault {
   mirror(record) {
     try {
       this.writeCopy(record,'auto');
-      if (!fs.existsSync(this.marker)) atomicWrite(this.marker,Buffer.from('Startrail 2'));
+      if (!fs.existsSync(this.marker)) atomicWrite(this.marker,Buffer.from('Startrail 3'));
       this.warning = '';
     } catch (error) {
       this.warning = '主库已保存，独立快照写入失败。请检查磁盘空间并导出备份。' + (error.code || '');
@@ -243,7 +249,7 @@ class Vault {
     const {state, focus} = transition(this.record.state,action,{now:this.clock(),newId:crypto.randomUUID});
     const label = caption(action,state.prefs);
     if (destructive.has(action.type) || (action.type==='node.move' && action.points.length>1)) this.protect(label);
-    const item = [...state.trees,...state.nodes,...state.rewards,...this.record.state.trees,...this.record.state.nodes,...this.record.state.rewards]
+    const item = [...state.trees,...state.nodes,...state.rewards,...state.goals,...this.record.state.goals,...this.record.state.trees,...this.record.state.nodes,...this.record.state.rewards]
       .find(item => item.id === (focus || action.id));
     return {...this.commit(state, item?.title ? label + ' · ' + item.title : label), focus};
   }

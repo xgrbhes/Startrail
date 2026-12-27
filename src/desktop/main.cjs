@@ -40,13 +40,13 @@ async function choosePackage(parent) {
   const file = result.filePaths[0];
   return {record:readPackage(file),fileName:path.basename(file)};
 }
-// The active database always lives in its own directory. Read a v1 package
+// The active database always lives in its own directory. Read a v1/v2 package
 // only on an explicit user request, without opening or changing its database.
 function oldSnapshots() {
-  return path.join(app.getPath('userData'),'vault','snapshots');
+  return ['vault-v2','vault'].map(name=>path.join(app.getPath('userData'),name,'snapshots')).filter(dir=>fs.existsSync(dir));
 }
 function previousVersion(){
-  const dir=oldSnapshots();
+  for(const dir of oldSnapshots()){
   const names=fs.readdirSync(dir).filter(n=>/^auto-\d{16}\.startrail$/.test(n)).sort().reverse();
   for(const name of names){
     try {
@@ -56,12 +56,13 @@ function previousVersion(){
     }
     catch { /* try another verified file */ }
   }
+  }
   throw new RuleError('找不到可用的旧版快照。可另选一个已导出的备份包。');
 }
 function registerHandlers() {
   handle('load', () => ({state:vault.current(),icons:ICONS,limits:LIMIT,version:app.getVersion()}));
   handle('apply', (rev,a) => vault.apply(rev,a));
-  handle('history', () => ({...vault.history(),legacy:fs.existsSync(oldSnapshots())}));
+  handle('history', () => ({...vault.history(),legacy:oldSnapshots().length>0}));
   handle('export', async () => {
     const date = new Date();
     const stamp = [date.getFullYear(),date.getMonth()+1,date.getDate(),date.getHours(),date.getMinutes(),date.getSeconds()]
@@ -95,7 +96,7 @@ function registerHandlers() {
   });
 }
 async function loadData() {
-  vault = new Vault(path.join(app.getPath('userData'),'vault-v2'));
+  vault = new Vault(path.join(app.getPath('userData'),'vault-v3'));
   try { vault.open(); return true; }
   catch (error) {
     if (!(error instanceof RecoveryRequired)) throw error;

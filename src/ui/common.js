@@ -4,6 +4,7 @@ export const $$ = (selector,root=document)=>[...root.querySelectorAll(selector)]
 export const esc = value=>String(value??'').replace(/[&<>"']/g, ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 export const statusNames={draft:'待填写',locked:'未解锁',ready:'可完成',done:'已完成'};
 export const rewardNames={locked:'未解锁',ready:'可领取',claimed:'已领取',redeemed:'已兑现'};
+export const masteryNames={weak:'待巩固',fair:'基本掌握',good:'熟练',great:'精通'};
 const two=n=>String(n).padStart(2,'0');
 export function dateText(ts,timeOnly=false) {
   const d=new Date(ts);
@@ -47,6 +48,25 @@ export function shake(el){
 export function nodeLabel(n){
   return `<span class="state-label ${n.status}"><i class="dot ${n.status}"></i>${statusNames[n.status]}</span>`;
 }
-export function rewardHint(r,qualified){
+export function rewardHint(r,qualified,state){
+  if(r.rule.type==='record'){
+    const entry=state.goals.find(g=>g.id===r.rule.goalId)?.exams.find(e=>e.id===r.rule.examId);
+    return entry?'已录入「'+entry.title+'」，这份奖励可领取一次。':'请先录入对应的考试。';
+  }
+  if(r.rule.type==='trees'){
+    const trees=new Map(state.trees.map(t=>[t.id,t]));
+    return '还需点亮'+r.missing.map(id=>{
+      const t=trees.get(id);
+      return '「'+t.title+'」'+(t.endId?'':'（请先添加复习与自测）');
+    }).join('、');
+  }
+  if(r.rule.type==='exam'){
+    const goal=state.goals.find(g=>g.id===r.rule.goalId);
+    const target=`「${goal.title}」达到 ${r.rule.score} / ${goal.max} 分`;
+    if(r.rule.streak===1)return target+' 即可解锁。';
+    const current=r.current??r.have;
+    const best=current<r.have?`历史最长 ${r.have} 次，`:'';
+    return target+`，需连续 ${r.total} 次。${best}当前连续达标 ${current} 次，还差 ${r.total-current} 次。`;
+  }
   return r.rule.type==='nodes'? '还需完成'+r.missing.map(id=>'「'+qualified(id)+'」').join('、') : `还差 ${r.left} 个完成数`;
 }

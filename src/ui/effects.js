@@ -100,7 +100,7 @@ export class Fireworks {
     this.resize();
     addEventListener('resize',this.resize);
   }
-  start(x,y,prefs,{paths=[],reward=false}={}) {
+  start(x,y,prefs,{paths=[],reward=false,sources=[]}={}) {
     if(prefs.reduceMotion)return;
     const pixel=prefs.theme==='pixels', now=performance.now();
     const palette=pixel?['#aaff71','#fff47a','#fc9239','#fdffe7','#67f5fc']:['#fff1cd','#ecd4a6','#ffffff','#d9e7ff','#98c5ed'];
@@ -112,10 +112,20 @@ export class Fireworks {
       });
       this.events.push({cx,cy,ts,pixel,particles,strength});
     };
-    spark(x,y,now,reward?146:82,reward?1.48:1);
+    const burst=now+(sources.length?530:0);
+    for(const p of sources){
+      if(p.x<0||p.y<0||p.x>innerWidth||p.y>innerHeight)continue;
+      const points=Array.from({length:76},(_,i)=>{
+        const u=i/75,t=u*u*(3-2*u),bend=(p.x-x)*.15*Math.sin(t*Math.PI);
+        return pixel?{x:p.x+(x-p.x)*Math.min(1,2*t),y:p.y+(y-p.y)*Math.max(0,t*2-1)}:
+          {x:p.x+(x-p.x)*t+bend,y:p.y+(y-p.y)*t};
+      });
+      this.events.push({points,pixel,ts:now});
+    }
+    spark(x,y,burst,reward?146:82,reward?1.48:1);
     if(reward) {
-      spark(x-132,y-40,now+160,46,.87);
-      spark(x+132,y-40,now+265,46,.87);
+      spark(x-132,y-40,burst+160,46,.87);
+      spark(x+132,y-40,burst+265,46,.87);
     }
     for (const path of paths.slice(0,32)){
       let points;

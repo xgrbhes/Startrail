@@ -1,8 +1,10 @@
 'use strict';
 // The only place that changes the domain model. No filesystem, window or clock access.
 // A node's parents are its incoming edges. UI statuses are derived, never persisted.
-const SCHEMA = 3;
-const LIMIT = Object.freeze({ trees: 300, nodes: 2000, edges: 16000, rewards: 1000, title: 48, note: 1200, count: 999999 });
+const exams = require('./exams.cjs');
+const SCHEMA = 4;
+const ENDING = '复习与自测';
+const LIMIT = Object.freeze({ trees: 300, nodes: 2000, edges: 16000, rewards: 1000, reviews: 50000, title: 48, note: 1200, count: 999999 });
 const ICONS = ['book', 'cards', 'feather', 'globe', 'headphones', 'quill', 'crown', 'target',
   'flask', 'math', 'atom', 'music', 'leaf', 'flag', 'sun', 'moon', 'gem', 'star',
   'ice', 'ticket', 'coffee', 'pizza', 'gift', 'medal', 'heart', 'game', 'mountain', 'bolt'];
@@ -40,8 +42,17 @@ function checkItem(item, items, draft=false) {
   check(typeof item.demo === 'boolean', '示例标记无效。');
   items.set(item.id, item);
 }
-function verifyRule(rule, nodes) {
-  if (rule?.type === 'nodes') {
+// Both kinds of exam reward cite exam records rather than chapter IDs.
+const examRule=rule=>rule?.type==='exam'||rule?.type==='record';
+function verifyRule(rule, nodes, owners, s) {
+  if (examRule(rule)) {
+    exams.verifyRule(rule,s);
+  } else if (rule?.type === 'trees') {
+    exact(rule, ['type','ids']);
+    check(Array.isArray(rule.ids)&&rule.ids.length>0&&rule.ids.length<=LIMIT.trees&&new Set(rule.ids).size===rule.ids.length,
+      '请至少选择一棵学习树，不能重复。');
+    check(rule.ids.every(id=>owners.has(id)),'奖励所需的学习树不存在，请先修改奖励。');
+  } else if (rule?.type === 'nodes') {
     exact(rule, ['type', 'ids']);
     listOfIds(rule.ids, nodes);
     check(rule.ids.every(id=>nodes.get(id).title), '请先为所选编号填写章节名。');
@@ -52,8 +63,46 @@ function verifyRule(rule, nodes) {
       '累计完成数应为 1 至 999999 的整数。');
   }
 }
+function verifyReviews(s, owners, nodes) {
+  check(Array.isArray(s.reviews)&&s.reviews.length<=LIMIT.reviews,'复习记录最多 5 万条。');
+  const seen=new Set(), reviewed=new Set();
+  const decimal=v=>Number.isFinite(v)&&v>=0&&v<=99999&&Number(v.toFixed(2))===v;
+  for(const review of s.reviews) {
+    exact(review,['id','treeId','date','score','max','mastery','note']);
+    const {id,treeId,date,score,max,mastery,note}=review;
+    check(validId(id)&&!seen.has(id),'复习记录编号无效或重复。');
+    seen.add(id);
+    const t=owners.get(treeId);
+    check(t?.endId&&nodes.get(t.endId)?.doneAt,'复习记录必须属于已点亮终点的学习树。');
+    reviewed.add(treeId);
+    check(typeof date==='string'&&/^\d{4}-\d\d-\d\d$/.test(date)&&!date.startsWith('0000')&&Number.isFinite(Date.parse(date))
+      &&new Date(date).toISOString().slice(0,10)===date,'请选择有效的复习日期。');
+    check(score===null&&max===null||decimal(score)&&decimal(max)&&max>0&&score<=max,
+      '分数和满分需一起填写，得分不能超过满分。满分应大于 0 且不超过 99999，最多两位小数。');
+    check(['weak','fair','good','great'].includes(mastery),'请选择掌握程度。');
+    check(validText(note,LIMIT.note),'复习记录不能超过 1200 个字符。');
+  }
+  for(const t of owners.values()) if(t.endId&&nodes.get(t.endId).doneAt)
+    check(reviewed.has(t.id),'已点亮的复习终点缺少自测记录。');
+}
+// The endpoint has implicit incoming edges from every chapter in its tree.
+// Keep these out of the drawing, include them in cycle checks, and omit local
+// unnamed placeholders from its actual completion requirements.
+function requirements(s, nodes, owners) {
+  const result=new Map();
+  for(const t of owners.values()) if(t.endId) {
+    const end=nodes.get(t.endId);
+    check(end?.treeId===t.id,'复习终点必须属于当前学习树。');
+    result.set(t.endId,new Set(end.parents.filter(id=>nodes.get(id)?.treeId!==t.id)));
+  }
+  for(const n of s.nodes) {
+    const end=owners.get(n.treeId).endId;
+    if(end&&end!==n.id&&n.title)result.get(end).add(n.id);
+  }
+  return result;
+}
 function validate(s) {
-  exact(s, ['schema', 'prefs', 'nodes', 'rewards', 'trees', 'links']);
+  exact(s, ['schema', 'prefs', 'nodes', 'rewards', 'trees', 'links','reviews','goals']);
   check(s.schema === SCHEMA, '不支持这个数据版本，请使用匹配版本的星阶打开。');
   exact(s.prefs, ['theme', 'volume', 'muted', 'reduceMotion']);
   check(['cosmos', 'pixels'].includes(s.prefs.theme) && Number.isInteger(s.prefs.volume)
@@ -65,7 +114,8 @@ function validate(s) {
   check(Array.isArray(s.links)&&s.links.length<=LIMIT.edges,'关联线数量超出上限。');
   const trees=new Map(), owners=new Map();
   for (const t of s.trees) {
-    exact(t,['id','title','orientation','x','y','scale','demo','template']);
+    exact(t,['id','title','orientation','x','y','scale','demo','template','endId']);
+    check(t.endId===null||validId(t.endId),'复习终点编号无效。');
     check(['legacy','empty','basic'].includes(t.template),'树的布局类型无效。');
     owners.set(t.id,t);
     check(validId(t.id)&&!trees.has(t.id),'树的编号无效或重复。');
@@ -85,7 +135,9 @@ function validate(s) {
     const tree=owners.get(n.treeId);
     const draft=tree.template==='basic'&&n.slot>1&&n.title===''&&n.doneAt===null;
     if(tree.template!=='legacy'&&n.slot===1)check(n.title===tree.title,'1 号球应与总章节名称相同。');
-    checkItem(n,nodes,draft);
+    const endpoint=n.id===tree.endId;
+    if(endpoint)check(n.title===tree.title+ENDING,'复习终点名称应与树名同步。');
+    checkItem(n,nodes,draft||endpoint);
     check([n.x, n.y].every(v => Number.isInteger(v) && Math.abs(v) <= 1000000), '位置超出了画布范围。');
     check(n.doneAt === null || validTime(n.doneAt), '完成时间无效。');
     children.set(n.id, []);
@@ -112,8 +164,17 @@ function validate(s) {
       children.get(p).push(n.id);
     }
     indegree.set(n.id, n.parents.length);
-    if (!n.parents.length) queue.push(n.id);
   }
+  const required=requirements(s,nodes,owners);
+  // Count implicit edges before determining the actual graph roots.
+  for (const n of s.nodes) {
+    const endId=owners.get(n.treeId).endId;
+    if(endId&&n.id!==endId&&!children.get(n.id).includes(endId)){
+      children.get(n.id).push(endId);
+      indegree.set(endId,indegree.get(endId)+1);
+    }
+  }
+  for(const n of s.nodes)if(!indegree.get(n.id))queue.push(n.id);
   // Kahn's algorithm also handles disconnected trees and very long paths.
   for (let i = 0; i < queue.length; i++) {
     for (const child of children.get(queue[i])) {
@@ -124,20 +185,27 @@ function validate(s) {
   }
   check(queue.length === nodes.size, '这会形成循环依赖。请选择不会连回起点的章节。');
   for (const n of s.nodes) if (n.doneAt) {
-    check(n.parents.every(p => nodes.get(p).doneAt), `「${displayName(s,n)}」已完成，不能为它增加未完成的前置章节。`);
+    const ids=required.has(n.id)?[...required.get(n.id)]:n.parents;
+    check(ids.every(p => nodes.get(p).doneAt), `「${displayName(s,n)}」已完成，不能为它增加未完成的前置章节。`);
   }
+  verifyReviews(s,owners,nodes);
+  exams.validate(s);
   for (const r of s.rewards) {
     exact(r, ['id','title','note','icon','kind','rule','claimedAt','redeemedAt','receipt','proof','demo']);
     checkItem(r, rewards);
     check(r.kind === 'real' || r.kind === 'badge', '奖励类型无效。');
-    verifyRule(r.rule, nodes);
+    verifyRule(r.rule, nodes, owners, s);
     check(validText(r.receipt, LIMIT.note), '兑换记录不能超过 1200 个字符。');
-    listOfIds(r.proof, nodes);
-    if (r.claimedAt !== null) {
+    check(Array.isArray(r.proof),'领取凭证格式无效。');
+    if(!examRule(r.rule))listOfIds(r.proof, nodes);
+    if (r.claimedAt !== null&&examRule(r.rule)) {
+      check(validTime(r.claimedAt),'领取时间无效。');
+      exams.verifyProof(r,s);
+    } else if (r.claimedAt !== null) {
       check(validTime(r.claimedAt) && r.proof.length > 0 && r.proof.every(id => nodes.get(id).doneAt),
         '缺少领取奖励时的完成记录。');
-      check(r.rule.type === 'nodes'
-        ? r.rule.ids.length === r.proof.length && r.rule.ids.every(id => r.proof.includes(id))
+      const ids=r.rule.type==='trees'?r.rule.ids.map(id=>owners.get(id).endId):r.rule.ids;
+      check(ids ? ids.length === r.proof.length && ids.every(id => r.proof.includes(id))
         : r.proof.length === r.rule.count, '领取凭证与解锁条件不一致。');
     } else check(r.proof.length === 0 && !r.receipt, '未领取的奖励不能带有兑换记录。');
     check(r.redeemedAt === null || (r.claimedAt !== null && r.kind === 'real'
@@ -147,7 +215,7 @@ function validate(s) {
   return s;
 }
 function blank() {
-  return {schema: SCHEMA, trees:[],links:[], prefs: {theme: 'cosmos', volume: 48, muted: false, reduceMotion: false}, nodes: [], rewards: []};
+  return {schema: SCHEMA, trees:[],links:[], prefs: {theme: 'cosmos', volume: 48, muted: false, reduceMotion: false}, nodes: [], rewards: [],reviews:[],goals:[]};
 }
 // The three columns are a starting layout, not permanent constraints. A reverse tree
 // rotates the chart by 180 degrees, retaining its node IDs, prerequisites and progress.
@@ -171,6 +239,7 @@ function renameTree(s,tree,title){
     const root=s.nodes.find(n=>n.treeId===tree.id&&n.slot===1);
     if(root)root.title=name;
   }
+  if(tree.endId)nodeFor(s,tree.endId).title=name+ENDING;
 }
 function pair(a,b){return a<b?a+':'+b:b+':'+a}
 function treeFor(s,id){
@@ -180,30 +249,54 @@ function treeFor(s,id){
 function plant(s,tree,newId) {
   const slots=tree.template==='empty'?[ [0,0,0] ]:layout;
   const ids=slots.map(()=>newId()),sign=tree.orientation==='normal'?1:-1;
+  tree.endId=ids[9]??null;
   slots.forEach(([x,y,parent],i)=>{
-    s.nodes.push({id:ids[i],slot:i+1,treeId:tree.id,title:i===0?tree.title:'',note:'',icon:'book',
+    s.nodes.push({id:ids[i],slot:i+1,treeId:tree.id,title:i===0?tree.title:i===9?tree.title+ENDING:'',note:'',icon:i===9?'flag':'book',
       x:sign*x||0,y:sign*y||0,parents:parent?[ids[parent-1]]:[],doneAt:null,demo:false});
   });
 }
+function appendEndpoint(s,tree,a,newId) {
+  check(!tree.endId,'这棵树已有复习终点。');
+  const members=s.nodes.filter(n=>n.treeId===tree.id);
+  const sign=(tree.template==='basic'?-1:1)*(tree.orientation==='reverse'?-1:1);
+  const occupied=tree.template==='basic'&&members.find(n=>n.slot===10);
+  if(occupied&&!occupied.title) {
+    occupied.title=tree.title+ENDING;
+    occupied.icon='flag';
+    return tree.endId=occupied.id;
+  }
+  const first=members.find(n=>n.title);
+  check(first,'先创建一个章节，再添加复习终点。');
+  const last=members.filter(n=>n.title).reduce((a,b)=>sign*a.y>sign*b.y?a:b);
+  const y=Math.max(...members.map(n=>n.y*sign))+218;
+  const id=tree.endId=newId();
+  s.nodes.push({id,slot:tree.template==='basic'&&!occupied?10:null,treeId:tree.id,title:tree.title+ENDING,note:'',icon:'flag',
+    x:a.x??last.x,y:a.y??(sign*y),parents:[last.id],doneAt:null,demo:false});
+  return id;
+}
 function migrate(input){
   // Previous trees keep their names, slots, graph and original layout semantics.
-  if(input?.schema===2){
+  if(input?.schema===2||input?.schema===3){
+    exact(input,['schema','prefs','nodes','rewards','trees','links']);
     const s=structuredClone(input);
     check(Array.isArray(s.trees),'旧版树列表无效。');
     for(const t of s.trees){
-      exact(t,['id','title','orientation','x','y','scale','demo']);
-      t.template='legacy';
+      const keys=['id','title','orientation','x','y','scale','demo'];
+      if(input.schema===3)keys.push('template');
+      exact(t,keys);
+      if(input.schema===2)t.template='legacy';
+      t.endId=null;
     }
-    s.schema=SCHEMA;
+    s.schema=SCHEMA;s.reviews=[];s.goals=[];
     return validate(s);
   }
   if(input?.schema!==1)return validate(input);
   exact(input,['schema','prefs','nodes','rewards']);
   check(Array.isArray(input.nodes)&&Array.isArray(input.rewards),'旧版备份格式不正确。');
   const s=structuredClone(input);
-  s.schema=SCHEMA; s.trees=[];s.links=[];
+  s.schema=SCHEMA; s.trees=[];s.links=[];s.reviews=[];s.goals=[];
   if(s.nodes.length){
-    s.trees.push({id:'legacy',template:'legacy',title:'原任务树',orientation:'normal',scale:1,x:0,y:0,demo:s.nodes.every(n=>n?.demo)});
+    s.trees.push({id:'legacy',template:'legacy',title:'原任务树',orientation:'normal',scale:1,x:0,y:0,demo:s.nodes.every(n=>n?.demo),endId:null});
     for(const n of s.nodes){
       exact(n,['id','title','note','icon','x','y','parents','doneAt','demo']);
       n.treeId='legacy'; n.slot=null;
@@ -216,13 +309,18 @@ function prune(s,ids){
   for(const n of s.nodes)n.parents=n.parents.filter(p=>!ids.has(p));
   s.links=s.links.filter(e=>!ids.has(e.from)&&!ids.has(e.to));
 }
-function rewardReference(s,ids){
-  const r=s.rewards.find(r=>r.proof.some(id=>ids.has(id))||(r.rule.type==='nodes'&&r.rule.ids.some(id=>ids.has(id))));
+function rewardReference(s,ids,treeId){
+  const r=s.rewards.find(r=>!examRule(r.rule)&&(r.proof.some(id=>ids.has(id))||(r.rule.type==='nodes'&&r.rule.ids.some(id=>ids.has(id)))
+    ||(r.rule.type==='trees'&&r.rule.ids.includes(treeId))));
   check(!r,`奖励「${r?.title}」使用了树中的章节，请先处理这份奖励。`);
 }
-function rewardStatus(r, nodes, count) {
-  const specified = r.rule.type === 'nodes';
-  const missing = specified ? r.rule.ids.filter(id => !nodes.get(id).doneAt) : [];
+function rewardStatus(r, nodes, count, s, owners) {
+  if(examRule(r.rule)) {
+    const {proof, ...p}=exams.progress(r.rule,s);
+    return r.claimedAt?{...p,status:r.redeemedAt?'redeemed':'claimed',have:p.total,left:0}:p;
+  }
+  const specified = r.rule.type !== 'count';
+  const missing = specified ? r.rule.ids.filter(id => !nodes.get(r.rule.type==='trees'?owners.get(id).endId:id)?.doneAt) : [];
   const total = specified ? r.rule.ids.length : r.rule.count;
   const have = specified ? total - missing.length : Math.min(count, total);
   const status = r.redeemedAt ? 'redeemed' : r.claimedAt ? 'claimed' : have === total ? 'ready' : 'locked';
@@ -233,12 +331,16 @@ function guard(n, state) {
   const reasons = [];
   const child = state.nodes.find(c => c.doneAt && c.parents.includes(n.id));
   if (child) reasons.push(`下游章节「${displayName(state,child)}」已完成`);
-  const r = state.rewards.find(r => r.proof.includes(n.id));
+  const endpoint=state.trees.find(t=>t.id===n.treeId)?.endId;
+  if(endpoint&&endpoint!==n.id&&child?.id!==endpoint&&nodeFor(state,endpoint).doneAt)reasons.push('本树的复习终点已点亮');
+  const r = state.rewards.find(r => !examRule(r.rule)&&r.proof.includes(n.id));
   if (r) reasons.push(`奖励「${r.title}」已领取`);
   return reasons.length ? reasons.join('，') + '，不能撤销或删除此完成记录。' : '';
 }
 function view(s) {
   const nodes = indexOf(s);
+  const owners=new Map(s.trees.map(t=>[t.id,t]));
+  const required=requirements(s,nodes,owners);
   const completed = s.nodes.filter(n => n.doneAt).length;
   const outgoing = new Map(s.nodes.map(n => [n.id, []]));
   const blocked = new Map();
@@ -246,17 +348,21 @@ function view(s) {
     outgoing.get(id).push(n.id);
     if (n.doneAt && !blocked.has(id)) blocked.set(id, `下游章节「${displayName(s,n)}」已完成`);
   }
-  for (const r of s.rewards) for (const id of r.proof) {
+  for(const [end,ids] of required)if(nodes.get(end).doneAt)
+    for(const id of ids)if(!blocked.has(id))blocked.set(id,'下游复习终点已完成');
+  for (const r of s.rewards) if(!examRule(r.rule))for (const id of r.proof) {
     if (!blocked.has(id)) blocked.set(id, `奖励「${r.title}」已领取`);
   }
   return {
-    prefs: s.prefs, trees:s.trees, links:s.links, completed, total:s.nodes.filter(n=>n.title).length,
+    prefs: s.prefs, trees:s.trees.map(t=>({...t,doneAt:nodes.get(t.endId)?.doneAt??null})), links:s.links, completed, total:s.nodes.filter(n=>n.title).length,
+    reviews:s.reviews, goals:exams.view(s),
     nodes: s.nodes.map(n => {
-      const missing = n.parents.filter(id => !nodes.get(id).doneAt);
-      return {...n, missing, children:outgoing.get(n.id), status:!n.title ? 'draft' : n.doneAt ? 'done' : missing.length ? 'locked' : 'ready',
+      const isEnd=required.has(n.id);
+      const missing = (isEnd?[...required.get(n.id)]:n.parents).filter(id => !nodes.get(id).doneAt);
+      return {...n, isEnd, missing, children:outgoing.get(n.id), status:!n.title ? 'draft' : n.doneAt ? 'done' : missing.length ? 'locked' : 'ready',
         block:blocked.has(n.id) ? blocked.get(n.id) + '，不能撤销或删除此完成记录。' : ''};
     }),
-    rewards: s.rewards.map(r => ({...r, ...rewardStatus(r, nodes, completed)}))
+    rewards: s.rewards.map(r => ({...r, ...rewardStatus(r, nodes, completed,s,owners)}))
   };
 }
 function nodeFor(s, id) {
@@ -293,8 +399,47 @@ function fields(a) {
   return {title:a.title.trim(), note:a.note.trim(), icon:a.icon};
 }
 function copyRule(rule) {
-  return rule?.type === 'nodes' ? {type:'nodes',ids:structuredClone(rule.ids)}
+  if(rule?.type==='record')return {type:'record',goalId:rule.goalId,examId:rule.examId};
+  if(rule?.type==='exam')return {type:'exam',goalId:rule.goalId,score:rule.score,streak:rule.streak};
+  return ['nodes','trees'].includes(rule?.type) ? {type:rule.type,ids:structuredClone(rule.ids)}
     : {type:rule?.type, count:rule?.count};
+}
+function checkDetach(s,n){
+  const t=treeFor(s,n.treeId);
+  if(!t.endId)return;
+  check(t.endId!==n.id,'复习终点不能删除或移到其他树。');
+  check(n.slot!==1||t.template==='legacy','总章节不能删除或移到其他树，请编辑树名。');
+  check(!n.title||!nodeFor(s,t.endId).doneAt,'本树的复习终点已点亮，不能移出已完成的章节。');
+}
+function editReview(s,a,{now,newId}){
+  const fresh=a.type==='review.add';
+  const review=fresh?{id:newId(),treeId:a.treeId}:s.reviews.find(r=>r.id===a.id);
+  check(review,'复习记录已不存在。');
+  check(a.treeId===undefined||a.treeId===review.treeId,'复习记录的所属树不能更改。');
+  const t=treeFor(s,review.treeId);
+  check(t.endId,'请先添加复习终点。');
+  const end=nodeFor(s,t.endId);
+  if(a.type==='review.remove'){
+    s.reviews=s.reviews.filter(r=>r!==review);
+    if(!s.reviews.some(r=>r.treeId===t.id)){
+      const reason=guard(end,s);
+      check(!reason,'删除最后一条会撤销整树完成。'+reason);
+      end.doneAt=null;
+    }
+  }else{
+    if(!end.doneAt){
+      const nodes=indexOf(s);
+      const required=requirements(s,nodes,new Map(s.trees.map(t=>[t.id,t]))).get(end.id);
+      check([...required].some(id=>nodes.get(id).treeId===t.id),'请先填写本树章节。');
+      const missing=[...required].map(id=>nodes.get(id)).filter(n=>!n.doneAt);
+      check(!missing.length,'还需完成'+missing.map(n=>'「'+displayName(s,n)+'」').join('、'));
+      end.doneAt=now;
+    }
+    check(a.note===undefined||typeof a.note==='string','请检查复习备注。');
+    Object.assign(review,{date:a.date,score:a.score??null,max:a.max??null,mastery:a.mastery,note:(a.note??'').trim()});
+    if(fresh)s.reviews.push(review);
+  }
+  return end.id;
 }
 // One accepted command = one complete, validated state. Rejected commands cannot mutate the input.
 function transition(current, a, {now, newId}) {
@@ -323,9 +468,18 @@ function transition(current, a, {now, newId}) {
         check(['basic','empty'].includes(a.template),'请选择十球模板或空白树。');
         s.trees.push(t);
         plant(s,t,newId);
+        if(a.weakness)exams.attach(s,a.weakness,t.id);
       }
       focus=t.id;break;
     }
+    case 'tree.endpoint':
+      focus=appendEndpoint(s,treeFor(s,a.id),a,newId);
+      break;
+    case 'review.add':
+    case 'review.put':
+    case 'review.remove':
+      focus=editReview(s,a,{now,newId});
+      break;
     case 'tree.move': {
       const t=treeFor(s,a.id);t.x=a.x;t.y=a.y;break;
     }
@@ -334,7 +488,8 @@ function transition(current, a, {now, newId}) {
       const ids=new Set(s.nodes.filter(n=>n.treeId===t.id).map(n=>n.id));
       const child=s.nodes.find(n=>n.treeId!==t.id&&n.doneAt&&n.parents.some(p=>ids.has(p)));
       check(!child,`另一棵树上的「${child?.title}」已完成并依赖本树，不能删除。`);
-      rewardReference(s,ids);
+      rewardReference(s,ids,t.id);
+      s.reviews=s.reviews.filter(r=>r.treeId!==t.id);
       s.trees=s.trees.filter(v=>v.id!==t.id);prune(s,ids);break;
     }
     case 'tree.arrange': {
@@ -350,7 +505,9 @@ function transition(current, a, {now, newId}) {
       const t=treeFor(s,a.treeId??n.treeId??(s.trees.length===1?s.trees[0].id:null));
       const payload=fields(a);
       check(payload.title,'请填写章节名称。');
+      if(t.endId&&(n.treeId!==t.id||!n.title))check(!nodeFor(s,t.endId).doneAt,'本树已完成。添加章节前请先撤销最后一次复习，或新建学习树。');
       if(n.treeId!==t.id) {
+        if(n.treeId)checkDetach(s,n);
         n.treeId=t.id;n.slot=null;n.x=a.x;n.y=a.y;
       }
       if (a.id==null)s.nodes.push(n);
@@ -376,6 +533,7 @@ function transition(current, a, {now, newId}) {
     case 'edge.remove': cutEdge(s,a.from,a.to,a.kind); break;
     case 'node.done': {
       const n = nodeFor(s,a.id);
+      check(treeFor(s,n.treeId).endId!==n.id,'请通过复习与自测点亮终点。');
       check(n.title,'请先填写这个球的章节名。');
       check(!n.doneAt, '这个章节已经完成。');
       const missing = n.parents.map(p => nodeFor(s,p)).filter(p => !p.doneAt);
@@ -389,9 +547,11 @@ function transition(current, a, {now, newId}) {
       const reason = guard(n,s);
       check(!reason,reason);
       if (a.type === 'node.undo') {
+        check(treeFor(s,n.treeId).endId!==n.id,'请在复习历史里删除最后一次记录，撤销终点的完成。');
         check(n.doneAt, '这个章节还未完成。');
         n.doneAt = null;
       } else {
+        checkDetach(s,n);
         const r = s.rewards.find(r => r.rule.type === 'nodes' && r.rule.ids.includes(n.id));
         check(!r, `奖励「${r?.title}」指定了此章节，请先修改或删除这份奖励。`);
         prune(s,new Set([n.id]));
@@ -420,12 +580,16 @@ function transition(current, a, {now, newId}) {
       check(!r.claimedAt, '这份奖励已领取。');
       const completed = s.nodes.filter(n => n.doneAt).sort((a,b) => a.doneAt - b.doneAt);
       const nodes = indexOf(s);
-      const status = rewardStatus(r,nodes,completed.length);
+      const owners = new Map(s.trees.map(t=>[t.id,t]));
+      const status = rewardStatus(r,nodes,completed.length,s,owners);
+      const describe=id=>r.rule.type==='trees'?owners.get(id).title:displayName(s,nodes.get(id));
       check(status.status === 'ready', status.missing.length
-        ? '还需完成' + status.missing.map(id => '「'+displayName(s,nodes.get(id))+'」').join('、')
-        : `还差 ${status.left} 个完成数。`);
+        ? '还需完成' + status.missing.map(id => '「'+describe(id)+'」').join('、')
+        : r.rule.type==='exam'?`还需连续 ${status.total} 次达到 ${r.rule.score} 分。`:`还差 ${status.left} 个完成数。`);
       r.claimedAt = now;
-      r.proof = r.rule.type === 'nodes' ? [...r.rule.ids] : completed.slice(0,r.rule.count).map(n => n.id);
+      if(examRule(r.rule))r.proof=exams.progress(r.rule,s).proof;
+      else if(r.rule.type==='trees')r.proof=r.rule.ids.map(id=>owners.get(id).endId);
+      else r.proof = r.rule.type === 'nodes' ? [...r.rule.ids] : completed.slice(0,r.rule.count).map(n => n.id);
       break;
     }
     case 'reward.redeem':
@@ -444,7 +608,7 @@ function transition(current, a, {now, newId}) {
       const ids = new Set(s.nodes.filter(n => n.demo).map(n => n.id));
       const personal = s.nodes.find(n => !n.demo && n.parents.some(id => ids.has(id)));
       check(!personal, `「${personal?.title}」连接了示例章节，请先调整它的前置章节。`);
-      const depends = s.rewards.find(r => !r.demo && (r.proof.some(id => ids.has(id))
+      const depends = s.rewards.find(r => !r.demo && !examRule(r.rule) && (r.proof.some(id => ids.has(id))
         || (r.rule.type === 'nodes' && r.rule.ids.some(id => ids.has(id)))));
       check(!depends, `「${depends?.title}」使用了示例章节，请先处理这份奖励。`);
       prune(s,ids);
@@ -452,7 +616,9 @@ function transition(current, a, {now, newId}) {
       s.rewards = s.rewards.filter(r => !r.demo);
       break;
     }
-    default: throw new RuleError('不支持的操作。');
+    default:
+      if(!/^(?:goal|exam|weakness)\./.test(a.type))throw new RuleError('不支持的操作。');
+      focus=exams.apply(s,a,{now,newId});
   }
   return {state:validate(s), focus};
 }

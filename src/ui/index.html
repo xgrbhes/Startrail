@@ -10,17 +10,22 @@
   <link rel="stylesheet" href="panels.css">
   <link rel="stylesheet" href="pixel.css">
   <link rel="stylesheet" href="forest.css">
+  <link rel="stylesheet" href="reviews.css">
+  <link rel="stylesheet" href="exam.css">
+  <link rel="stylesheet" href="workspace.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
   <header id="topbar">
     <div class="brand"><span id="logo"></span><strong>星阶</strong></div>
-    <nav class="themes" aria-label="切换主题">
-      <button data-theme-id="cosmos"><i data-icon="cosmos"></i>卡巴拉生命树</button>
-      <button data-theme-id="pixels"><i data-icon="pixels"></i>我的世界成就树</button>
+    <nav class="themes" aria-label="切换工作区">
+      <button data-page="study" aria-pressed="true"><i data-icon="cosmos" data-size="16"></i>学习树</button>
+      <button data-page="exam" aria-pressed="false"><i data-icon="target" data-size="16"></i>考试树</button>
+      <button data-page="stats" aria-pressed="false"><i data-icon="chart" data-size="16"></i>统计</button>
     </nav>
     <div class="global-actions">
       <button class="icon-btn" id="quick-reward" aria-label="新建奖励" title="新建奖励"><i data-icon="gift"></i></button>
+      <button class="icon-btn" id="theme-toggle" aria-label="切换风格"></button>
       <button class="icon-btn" id="sound" aria-label="音量和动效" title="音量和动效"></button>
       <button id="backups" class="subtle" title="导入、导出与恢复快照"><i data-icon="backup"></i>备份</button>
       <i class="divider"></i>
@@ -31,7 +36,7 @@
       </div>
     </div>
   </header>
-  <main>
+  <main id="study-view">
     <section id="board" aria-label="任务树画布">
       <div class="scenery"></div>
       <div class="world">
@@ -85,6 +90,8 @@
       <button id="save" title="查看备份和恢复选项"></button>
     </aside>
   </main>
+  <section id="exam-view" hidden aria-label="考试树"></section>
+  <section id="stats-view" hidden aria-label="学习统计"></section>
   <section id="audio-pop" class="popover" hidden>
     <div class="section-line"><h2>声音与动效</h2><button class="icon-btn" data-hide="audio" aria-label="关闭声音设置"><i data-icon="close"></i></button></div>
     <div class="volume-row"><button id="toggle-mute" class="icon-btn" title="切换静音"></button><input type="range" id="volume" aria-label="音量" min="0" max="100" step="1"><output id="level"></output></div>

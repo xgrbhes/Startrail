@@ -1,4 +1,5 @@
 const paths = {
+  chart:'M3 4v17h18M8 16v-5m5 5V5m5 11V8',
   // UI
   layers:'m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5',
   grip:'M9 6h.1M9 12h.1M9 18h.1M15 6h.1M15 12h.1M15 18h.1',

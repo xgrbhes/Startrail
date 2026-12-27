@@ -104,7 +104,7 @@ async function exercise(){
     assert.equal(a[0].y,-b[0].y);
     assert((await loc(node(b[9])).boundingBox()).y>(await loc(node(b[0])).boundingBox()).y);
     assert.equal(a[0].title,'主树');assert.equal(b[0].title,'分支');
-    assert(a.slice(1).every(n=>n.title===''&&n.status==='draft'));
+    assert(a.slice(1,9).every(n=>n.title===''&&n.status==='draft'));
     const wA=(await loc(node(a[0])).boundingBox()).width,wB=(await loc(node(b[0])).boundingBox()).width;
     assert(Math.abs(wB/wA-.6)<.01);
     assert(Math.abs(wA/(await loc(node(a[9])).boundingBox()).width-1.25)<.01);
@@ -167,7 +167,7 @@ async function exercise(){
     const disk=readPackage(backup).state;assert.equal(disk.links.length,1);assert.equal(disk.trees.length,2);
     await create('empty','临时空白');
     await click('#backups');await wait('.history-row:first-child');await act('import');await wait('.dialog-submit');await submit();
-    assert.deepEqual((await data()).trees,disk.trees);assert.equal((await data()).completed,2);
+    assert.deepEqual((await data()).trees.map(({doneAt,...t})=>t),disk.trees);assert.equal((await data()).completed,2);
     await reload();
     console.log('✓ Linked prerequisites, downstream guard, duplicate names in reward conditions, single file export, restore and restart.');
     await click('.reward-card');await act('edit-reward');await act('delete');await submit();

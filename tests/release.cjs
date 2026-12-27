@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const {spawnSync}=require('node:child_process');
 const target=path.resolve(__dirname,'../release/win-unpacked/星阶学习树.exe');
 if(!fs.existsSync(target))throw new Error('请先执行 npm run dist 或 npm run pack。');
-for(const name of ['preview.cjs','desktop.cjs','audio.cjs']){
+for(const name of ['preview.cjs','desktop.cjs','journey.cjs','audio.cjs']){
   const result=spawnSync(process.execPath,[path.join(__dirname,name)],{
     env:{...process.env,STARTRAIL_TEST_EXE:target},stdio:'inherit',windowsHide:true
   });

@@ -17,7 +17,7 @@ function scene(){
 }
 test('a new workspace has no trees, goals, connections or rewards, even after a preference change',()=>{
   const g=scene();g.apply('prefs',{patch:{theme:'pixels'}});
-  for(const key of ['trees','nodes','rewards','links'])assert.deepEqual(g.s[key],[]);
+  for(const key of ['trees','nodes','rewards','links','reviews','goals'])assert.deepEqual(g.s[key],[]);
   assert.equal(g.v.completed,0);
   assert.throws(()=>g.tree('','normal'),/树名/);
   const a=g.tree('空白','reverse',.6,'empty');assert.equal(g.nodes(a).length,1);
@@ -36,10 +36,13 @@ test('the reference layout uses 10 numbered circles, three columns and exactly n
   }
   for(const [i,n] of g.nodes(a).entries()){
     const m=g.nodes(b)[i];assert.equal(m.x+n.x,0);assert.equal(m.y+n.y,0);
-    assert.equal(n.title,i===0?'正':'');assert.equal(m.title,i===0?'逆':'');assert.notEqual(n.id,m.id);
-    if(i>0)assert.equal(n.status,'draft');
+    assert.equal(n.title,i===0?'正':i===9?'正复习与自测':'');
+    assert.equal(m.title,i===0?'逆':i===9?'逆复习与自测':'');
+    assert.notEqual(n.id,m.id);
+    if(i>0&&i<9)assert.equal(n.status,'draft');
+    if(i===9)assert.equal(n.status,'locked');
   }
-  assert.equal(g.v.total,2);
+  assert.equal(g.v.total,4);
   assert.equal(g.nodes(a)[0].y,324);assert.equal(g.nodes(a)[9].y,-324);
   assert.throws(()=>g.apply('node.done',{id:g.nodes(a)[1].id}),/填写/);
   assert.equal(g.v.rewards.length,0);
@@ -96,7 +99,7 @@ test('version 1 packages convert only when imported. Validation preserves old pr
   old.rewards[0].rule.count=2;old.rewards[0].claimedAt=500;old.rewards[0].redeemedAt=600;
   old.rewards[0].proof=['words','start'];old.rewards[0].receipt='已领取';
   const v=unpack(pack({rev:3,at:602,label:'旧版',state:old})).state;
-  assert.equal(old.schema,1);assert.equal(v.schema,3);assert.equal(v.trees.length,1);
+  assert.equal(old.schema,1);assert.equal(v.schema,4);assert.equal(v.trees.length,1);
   assert.deepEqual(v.rewards,old.rewards);assert.deepEqual(v.nodes.map(n=>n.parents),old.nodes.map(n=>n.parents));
   assert.equal(migrate({...old,nodes:[],rewards:[]}).trees.length,0);
   old.nodes[0].parents=['final'];assert.throws(()=>migrate(old),/循环/);
